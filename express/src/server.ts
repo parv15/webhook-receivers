@@ -4,6 +4,14 @@ import { openDatabase } from './db.ts';
 import { startRetention } from './retention.ts';
 
 const config = loadConfig();
+if (config.webhookSecret === '') {
+  console.warn(
+    'SENT_DM_WEBHOOK_SECRET is not set. The webhook route answers 503 until you run the register command and restart.',
+  );
+}
+if (config.adminToken === '') {
+  console.warn('ADMIN_TOKEN is not set. The admin API and the dashboard stay switched off.');
+}
 const db = openDatabase(config.databasePath);
 startRetention(db, config.retentionDays);
 

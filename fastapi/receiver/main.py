@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import json
+import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
@@ -17,6 +18,8 @@ from .db import connect, init_db, now_iso, parse_time
 from .handlers import apply_event
 from .retention import prune, prune_every_hour
 from .verify import HeaderError, check_timestamp, read_headers, signature_matches
+
+logger = logging.getLogger("uvicorn.error")
 
 
 def error_response(status: int, code: str, message: str) -> JSONResponse:
@@ -83,6 +86,13 @@ def store_delivery(
 
 def create_app() -> FastAPI:
     config = load_config()
+    if not config.webhook_secret:
+        logger.warning(
+            "SENT_DM_WEBHOOK_SECRET is not set. "
+            "The webhook route answers 503 until you run the register command and restart."
+        )
+    if not config.admin_token:
+        logger.warning("ADMIN_TOKEN is not set. The admin API and the dashboard stay switched off.")
     init_db(config.database_path)
     prune(config.database_path, config.retention_days)
 

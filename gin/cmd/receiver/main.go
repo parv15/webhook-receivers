@@ -24,6 +24,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if cfg.WebhookSecret == "" {
+		log.Print("SENT_DM_WEBHOOK_SECRET is not set. The webhook route answers 503 until you run the register command and restart.")
+	}
+	if cfg.AdminToken == "" {
+		log.Print("ADMIN_TOKEN is not set. The admin API and the dashboard stay switched off.")
+	}
 	database, err := db.Open(cfg.DatabasePath)
 	if err != nil {
 		log.Fatalf("open database: %v", err)

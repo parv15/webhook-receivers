@@ -116,6 +116,13 @@ Set `RECEIVER_URL`, the same `ADMIN_TOKEN` and a `DASHBOARD_PASSWORD` in its `.e
 
 ### What you will see in the terminal
 
+Starting a receiver before it has a secret or a token prints two plain warnings, and the receiver still runs:
+
+```text
+SENT_DM_WEBHOOK_SECRET is not set. The webhook route answers 503 until you run the register command and restart.
+ADMIN_TOKEN is not set. The admin API and the dashboard stay switched off.
+```
+
 Registering and testing the FastAPI receiver:
 
 ```text
