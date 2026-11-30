@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.next/
+__pycache__/
+.venv/
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+bin/
+data/
+.env
+.DS_Store

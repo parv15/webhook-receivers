@@ -1,0 +1,39 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+export const TOLERANCE_SECONDS = 300;
+
+function decodeSecret(secret: string): Buffer | null {
+  const encoded = secret.startsWith('whsec_') ? secret.slice('whsec_'.length) : secret;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return null;
+  const key = Buffer.from(encoded, 'base64');
+  return key.length > 0 ? key : null;
+}
+
+export function signatureMatches(
+  secret: string,
+  signedId: string,
+  timestamp: string,
+  rawBody: Buffer,
+  header: string,
+): boolean {
+  const key = decodeSecret(secret);
+  if (!key) return false;
+  const mac = createHmac('sha256', key);
+  mac.update(`${signedId}.${timestamp}.`);
+  mac.update(rawBody);
+  const expected = Buffer.from(`v1,${mac.digest('base64')}`);
+  let matched = false;
+  for (const token of header.split(/\s+/)) {
+    const candidate = Buffer.from(token);
+    if (candidate.length === expected.length && timingSafeEqual(candidate, expected)) {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
+export function safeEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}

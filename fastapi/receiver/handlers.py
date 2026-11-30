@@ -1,0 +1,127 @@
+"""Event handlers. Add your own logic in apply_event; it runs inside the delivery transaction."""
+
+import sqlite3
+from typing import Any
+
+from .db import parse_time
+
+RANKS = {
+    "QUEUED": 1,
+    "SCHEDULED": 1,
+    "ROUTED": 2,
+    "SENT": 3,
+    "FAILED": 4,
+    "FILTERED": 4,
+    "BLOCKED": 4,
+    "CANCELLED": 4,
+    "DELIVERED": 5,
+    "READ": 6,
+}
+COMPLIANCE_KEYWORDS = {"stop", "cancel", "unsubscribe", "quit", "end", "start", "unstop", "subscribe", "help", "info"}
+PSEUDO_CHANNELS = {"sent", "auto"}
+
+
+def rank(status: str) -> int:
+    return RANKS.get(status, 1)
+
+
+def text_or_none(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def apply_event(
+    con: sqlite3.Connection, field: str, event: str | None, payload: dict[str, Any], event_at: str, received_at: str
+) -> None:
+    if field == "message" and event == "message.received":
+        store_reply(con, payload, event_at)
+    elif field == "message":
+        project_message(con, payload, event_at, received_at)
+    elif event == "contact.opt_out":
+        store_opt_out(con, payload, event_at)
+
+
+def project_message(con: sqlite3.Connection, payload: dict[str, Any], event_at: str, received_at: str) -> None:
+    message_id = payload.get("message_id")
+    raw_status = payload.get("message_status")
+    if not isinstance(message_id, str) or not isinstance(raw_status, str):
+        return
+    status = raw_status.upper()
+    new_channel = text_or_none(payload.get("channel"))
+    if new_channel is not None and new_channel.lower() in PSEUDO_CHANNELS:
+        new_channel = None
+    current = con.execute("SELECT * FROM messages WHERE message_id = ?", (message_id,)).fetchone()
+    if current is None:
+        con.execute(
+            "INSERT INTO messages (message_id, status, channel, template_name, reason_code, reason, scheduled_at,"
+            " last_event_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                message_id,
+                status,
+                new_channel,
+                text_or_none(payload.get("template_name")),
+                text_or_none(payload.get("reason_code")),
+                text_or_none(payload.get("reason")),
+                text_or_none(payload.get("scheduled_at")),
+                event_at,
+                received_at,
+            ),
+        )
+        return
+    old_rank = rank(current["status"])
+    new_rank = rank(status)
+    if current["status"] in ("DELIVERED", "READ") and not (status == "READ" and new_rank > old_rank):
+        return
+    if event_at < current["last_event_at"]:
+        return
+    if event_at == current["last_event_at"] and new_rank < old_rank:
+        return
+    con.execute(
+        "UPDATE messages SET status = ?, channel = ?, template_name = ?, reason_code = ?, reason = ?,"
+        " scheduled_at = ?, last_event_at = ?, updated_at = ? WHERE message_id = ?",
+        (
+            status,
+            new_channel or current["channel"],
+            text_or_none(payload.get("template_name")) or current["template_name"],
+            text_or_none(payload.get("reason_code")),
+            text_or_none(payload.get("reason")),
+            text_or_none(payload.get("scheduled_at")) or current["scheduled_at"],
+            event_at,
+            received_at,
+            message_id,
+        ),
+    )
+
+
+def store_reply(con: sqlite3.Connection, payload: dict[str, Any], event_at: str) -> None:
+    message_id = payload.get("message_id")
+    sender = payload.get("inbound_number")
+    if not isinstance(message_id, str) or not isinstance(sender, str):
+        return
+    text = text_or_none(payload.get("text"))
+    keyword = text is not None and text.strip().lower() in COMPLIANCE_KEYWORDS
+    con.execute(
+        "INSERT OR IGNORE INTO replies (message_id, from_number, to_number, text, channel, compliance_keyword,"
+        " received_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            message_id,
+            sender,
+            text_or_none(payload.get("outbound_number")),
+            text,
+            text_or_none(payload.get("channel")),
+            1 if keyword else 0,
+            parse_time(payload.get("received_at")) or event_at,
+        ),
+    )
+
+
+def store_opt_out(con: sqlite3.Connection, payload: dict[str, Any], event_at: str) -> None:
+    phone = payload.get("from")
+    opted_out = payload.get("opt_out")
+    if not isinstance(phone, str) or not isinstance(opted_out, bool):
+        return
+    con.execute(
+        "INSERT INTO opt_outs (phone, opted_out, source, event_at) VALUES (?, ?, ?, ?)"
+        " ON CONFLICT(phone) DO UPDATE SET opted_out = excluded.opted_out, source = excluded.source,"
+        " event_at = excluded.event_at WHERE excluded.event_at >= opt_outs.event_at",
+        (phone, 1 if opted_out else 0, text_or_none(payload.get("source")), event_at),
+    )

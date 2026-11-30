@@ -1,0 +1,29 @@
+{
+  "name": "webhook-receiver-express",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sent webhook receiver for Express 5",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
+    "check": "tsc --noEmit && biome check .",
+    "register": "tsx src/cli.ts register",
+    "test:delivery": "tsx src/cli.ts test"
+  },
+  "dependencies": {
+    "@sentdm/sentdm": "^0.55.0",
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

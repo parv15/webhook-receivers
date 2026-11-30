@@ -1,0 +1,31 @@
+[project]
+name = "webhook-receiver-fastapi"
+version = "1.0.0"
+description = "A FastAPI receiver for Sent webhooks that stores events in SQLite."
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "sentdm==0.57.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "ruff",
+  "mypy",
+  "pip-audit",
+]
+
+[tool.setuptools]
+packages = ["receiver"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
