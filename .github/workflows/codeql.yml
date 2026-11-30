@@ -14,13 +14,27 @@ permissions:
 jobs:
   analyze:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: javascript-typescript
+            build-mode: none
+          - language: python
+            build-mode: none
+          - language: go
+            build-mode: autobuild
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
+        if: matrix.language == 'go'
         with:
-          go-version-file: gin/go.mod
+          go-version: stable
+          cache: false
       - uses: github/codeql-action/init@v3
         with:
-          languages: javascript-typescript, python, go
-          build-mode: autobuild
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
       - uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:${{ matrix.language }}
