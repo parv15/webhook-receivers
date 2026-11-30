@@ -8,7 +8,7 @@ A small FastAPI app that receives Sent webhooks, checks the signature, stores ev
 python3 -m venv .venv
 .venv/bin/pip install -e '.[dev]'
 cp .env.example .env
-.venv/bin/uvicorn receiver.main:app --port 8000
+.venv/bin/python -m receiver
 ```
 
 Register the public HTTPS address of this app with Sent and test it:
@@ -29,7 +29,7 @@ Check the code with `ruff check .`, `ruff format --check .` and `mypy receiver`.
 | `ADMIN_TOKEN` | empty | Bearer token for `/api/*`. Empty means those routes answer 403. |
 | `DATABASE_PATH` | `./data/events.db` | SQLite file. |
 | `RETENTION_DAYS` | `30` | Older events are deleted at startup and every hour. `0` keeps all. |
-| `PORT` | `8000` | Port for the Docker image. Pass `--port` to Uvicorn when running it yourself. |
+| `PORT` | `8000` | HTTP port. `python -m receiver` and the Docker image read it. When you start Uvicorn yourself, pass `--port`. |
 
 A `.env` file in the working directory is read when present. Variables already set in the environment win.
 

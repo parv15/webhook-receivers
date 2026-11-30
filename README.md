@@ -90,7 +90,7 @@ cp .env.example .env
 Open `.env` and set `SENT_DM_API_KEY` and `ADMIN_TOKEN`. Then start the receiver, expose it and register it with Sent:
 
 ```bash
-.venv/bin/uvicorn receiver.main:app --port 8000
+.venv/bin/python -m receiver
 ngrok http 8000
 .venv/bin/python -m receiver.cli register https://YOUR-TUNNEL.ngrok-free.dev
 ```
@@ -263,7 +263,7 @@ All settings are environment variables, usually kept in `.env`. A variable that 
 | `ADMIN_TOKEN` | empty | receivers, dashboard | Bearer token for `/api/*`. The dashboard needs the same value. |
 | `DATABASE_PATH` | `./data/events.db` | receivers | SQLite file. The folder is created when missing. |
 | `RETENTION_DAYS` | `30` | receivers | Days to keep events. `0` keeps everything. |
-| `PORT` | 3000, 8000 or 8080 | receivers, dashboard | HTTP port. FastAPI reads it in the Docker image and takes `--port` otherwise. |
+| `PORT` | 3000, 8000 or 8080 | receivers, dashboard | HTTP port. |
 | `RECEIVER_URL` | `http://localhost:8000` | dashboard | Address of the receiver to show. |
 | `DASHBOARD_PASSWORD` | empty | dashboard | Password for the dashboard. Empty shows a setup message only. |
 
