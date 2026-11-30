@@ -25,7 +25,7 @@ Open http://localhost:3000 and sign in with `DASHBOARD_PASSWORD`. For a producti
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `RECEIVER_URL` | `http://localhost:8000` | Address of the receiver. |
+| `RECEIVER_URL` | `http://localhost:8000` | Address of the receiver. A value without `http://`, such as `receiver:10000`, is read as `http://receiver:10000`. |
 | `ADMIN_TOKEN` | empty | The receiver's `ADMIN_TOKEN`. It stays on the dashboard server and is never sent to the browser. |
 | `DASHBOARD_PASSWORD` | empty | Password for the dashboard. While it is empty every page shows a setup message, because the data includes phone numbers. |
 | `PORT` | `3000` | HTTP port. |

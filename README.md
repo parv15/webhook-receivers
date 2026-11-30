@@ -323,6 +323,22 @@ Each receiver keeps its verifier, its handlers, its admin routes and its retenti
 
 ## Deploying
 
+### One click on Render
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/parv15/webhook-receivers)
+
+The button reads `render.yaml` and creates two services: the FastAPI receiver and the dashboard. The receiver runs on the Starter plan with a 1 GB disk, because SQLite needs a disk that survives restarts, and the free plan has neither a disk nor an always-on process. The dashboard runs on the free plan, so its first page load after a quiet period is slow.
+
+1. Click the button. Render asks for `SENT_DM_API_KEY` and `DASHBOARD_PASSWORD`. Leave `SENT_DM_WEBHOOK_SECRET` empty for now.
+2. After the first deploy, copy the address of `webhook-receiver`, for example `https://webhook-receiver-abcd.onrender.com`.
+3. On your own machine, follow Quick start with the same API key and run `register` with that address. It prints the webhook it created and writes the signing secret into your local `.env`.
+4. Copy `SENT_DM_WEBHOOK_SECRET` from that `.env` into the `webhook-receiver` environment on Render. Render redeploys and the webhook route starts verifying signatures.
+5. Open the `webhook-dashboard` address and sign in with `DASHBOARD_PASSWORD`. The dashboard already knows the receiver address and the admin token, because the blueprint connects them.
+
+The Render build and start commands were run outside Render, and `render.yaml` passes Render's published schema. The button itself was not clicked, so the first deploy is the first full test. The Express and Gin receivers are not part of the button. Use their Dockerfiles for those.
+
+### Anywhere else
+
 Each folder builds with its own `Dockerfile`. Run one receiver and the dashboard side by side, give the receiver a persistent volume for `DATABASE_PATH`, put both behind HTTPS and make your proxy set `X-Forwarded-For` so that the dashboard rate limits the real client address. Register the public address of the receiver with the `register` command.
 
 The Docker images have not been built where this repository was made, because Docker Hub could not be reached from that network. The Dockerfiles were checked by hand and by running the same steps outside Docker from a fresh clone: the compiled Express output, the standalone dashboard build, the FastAPI receiver and the Gin receiver all started and answered requests. Build each image once in your own environment before you rely on it.

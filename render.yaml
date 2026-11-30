@@ -1,0 +1,50 @@
+services:
+  - type: web
+    runtime: python
+    name: webhook-receiver
+    rootDir: fastapi
+    plan: starter
+    buildCommand: pip install .
+    startCommand: uvicorn receiver.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    disk:
+      name: events
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: DATABASE_PATH
+        value: /var/data/events.db
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: SENT_DM_API_KEY
+        sync: false
+      - key: SENT_DM_WEBHOOK_SECRET
+        sync: false
+      - key: RETENTION_DAYS
+        value: 30
+
+  - type: web
+    runtime: node
+    name: webhook-dashboard
+    rootDir: dashboard
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: RECEIVER_URL
+        fromService:
+          type: web
+          name: webhook-receiver
+          property: hostport
+      - key: ADMIN_TOKEN
+        fromService:
+          type: web
+          name: webhook-receiver
+          envVarKey: ADMIN_TOKEN
+      - key: DASHBOARD_PASSWORD
+        sync: false
