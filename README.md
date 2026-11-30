@@ -15,6 +15,18 @@ This repository holds three small webhook receivers for the [Sent](https://sent.
   <img alt="License MIT" src="https://img.shields.io/badge/license-MIT-green.svg">
 </p>
 
+## Why this repo exists
+
+Sent's docs explain how webhooks are signed, retried and ordered, and they say the SDKs do not verify incoming webhooks for you. Every team that wants delivery status or replies therefore writes the same code by hand: check the signature on the raw body, refuse old requests, ignore duplicates and handle events that arrive out of order. The mistakes are easy to make and hard to notice, because the app still seems to work. A forged event can mark a message delivered, and a retried event can send a customer a second text.
+
+This repository is a tested reference for that code, in the language you already use, so that you can copy it instead of writing it from the docs.
+
+**Use it when** you want to know whether a text arrived, show customers where their message went, handle replies and STOP requests, or learn what a correct receiver looks like before you write your own.
+
+**You can skip it when** you only send messages and never read their status, or when your platform already verifies Sent's signatures for you.
+
+What you get that a code snippet does not: three receivers that behave the same way and pass the same 96 tests, a message status that stays correct when events arrive late or twice, a dashboard that shows what actually happened to each message, and commands that register the webhook and ask Sent for a test delivery.
+
 ## The problem
 
 A webhook endpoint is a public URL that changes your data. If it does not verify signatures, anyone who finds the address can forge a `delivered` event. If it is not idempotent, one retry sends a second confirmation to a customer. If it parses the body before checking the signature, a harmless looking change in whitespace makes every valid request fail. Sent's docs describe each rule, but the SDKs do not verify inbound webhooks, so every team writes this code by hand.
@@ -33,7 +45,7 @@ A webhook endpoint is a public URL that changes your data. If it does not verify
 | Replies that are only STOP | Compliance keywords are stored and flagged, and the receiver leaves them to Sent. |
 | Knowing what arrived | A Next.js dashboard lists events, messages, replies and opt outs with a timeline for each message. |
 
-**Contents:** [Demo](#demo) · [How it works](#how-it-works) · [The three receivers](#the-three-receivers) · [Quick start](#quick-start) · [Screenshots](#screenshots) · [What each event does](#what-each-event-does) · [Key integration points](#key-integration-points) · [Failure behavior](#failure-behavior) · [Configuration](#configuration) · [API](#api) · [Project layout](#project-layout) · [Deploying](#deploying) · [Security design](#security-design) · [FAQ](#faq)
+**Contents:** [Why this repo exists](#why-this-repo-exists) · [Demo](#demo) · [How it works](#how-it-works) · [The three receivers](#the-three-receivers) · [Quick start](#quick-start) · [Screenshots](#screenshots) · [What each event does](#what-each-event-does) · [Key integration points](#key-integration-points) · [Failure behavior](#failure-behavior) · [Configuration](#configuration) · [API](#api) · [Project layout](#project-layout) · [Deploying](#deploying) · [Security design](#security-design) · [FAQ](#faq)
 
 ## Demo
 
