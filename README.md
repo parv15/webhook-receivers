@@ -313,7 +313,7 @@ Each receiver keeps its verifier, its handlers, its admin routes and its retenti
 
 Each folder builds with its own `Dockerfile`. Run one receiver and the dashboard side by side, give the receiver a persistent volume for `DATABASE_PATH`, put both behind HTTPS and make your proxy set `X-Forwarded-For` so that the dashboard rate limits the real client address. Register the public address of the receiver with the `register` command.
 
-The Docker images have not been built in the environment where this repository was made, because Docker was not available. The receivers and the dashboard were run directly, and CI builds and checks every folder.
+The Docker images have not been built where this repository was made, because Docker Hub could not be reached from that network. The Dockerfiles were checked by hand and by running the same steps outside Docker from a fresh clone: the compiled Express output, the standalone dashboard build, the FastAPI receiver and the Gin receiver all started and answered requests. Build each image once in your own environment before you rely on it.
 
 ## Contributing and security
 
