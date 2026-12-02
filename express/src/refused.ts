@@ -58,7 +58,7 @@ export function recordRefusal(req: Request, status: number, code: string): void 
     check,
     version: version2 ? 2 : 1,
     headers: [...names].sort(),
-    bodyBytes: unread ? null : Buffer.isBuffer(req.body) ? req.body.length : 0,
+    bodyBytes: unread ? null : req.body instanceof Buffer ? req.body.byteLength : 0,
     skewSeconds:
       sent !== null && Math.abs(sent) <= MAX_SKEW_INPUT
         ? Math.floor(Date.now() / 1000) - sent

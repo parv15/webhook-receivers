@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/parv15/webhook-receivers/gin/internal/db"
-	"github.com/parv15/webhook-receivers/gin/internal/outbox"
+	"github.com/sentdm-examples/webhook-receivers/gin/internal/db"
+	"github.com/sentdm-examples/webhook-receivers/gin/internal/outbox"
 )
 
 // Event is a verified delivery that has just been stored in the events table.

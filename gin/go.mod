@@ -1,4 +1,4 @@
-module github.com/parv15/webhook-receivers/gin
+module github.com/sentdm-examples/webhook-receivers/gin
 
 go 1.26.10
 

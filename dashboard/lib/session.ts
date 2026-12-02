@@ -1,5 +1,5 @@
 import 'server-only';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, scryptSync, timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { dashboardPassword } from './env';
 
@@ -10,7 +10,15 @@ const FAILURE_WINDOW_MS = 5 * 60_000;
 
 const failures = new Map<string, { count: number; resetAt: number }>();
 
-const sign = (password: string, expires: string) => createHmac('sha256', password).update(`dashboard-session:${expires}`).digest('base64url');
+let cachedKey: { password: string; key: Buffer } | undefined;
+
+// The session signature uses a key derived from the password with scrypt, so the password itself never keys the HMAC.
+const sessionKey = (password: string): Buffer => {
+  if (cachedKey?.password !== password) cachedKey = { password, key: scryptSync(password, 'dashboard-session-key', 32) };
+  return cachedKey.key;
+};
+
+const sign = (password: string, expires: string) => createHmac('sha256', sessionKey(password)).update(`dashboard-session:${expires}`).digest('base64url');
 
 const digest = (value: string) => createHmac('sha256', 'compare').update(value).digest();
 const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));

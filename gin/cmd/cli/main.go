@@ -15,7 +15,7 @@ import (
 	sentdm "github.com/sentdm/sent-dm-go"
 	"github.com/sentdm/sent-dm-go/option"
 
-	"github.com/parv15/webhook-receivers/gin/internal/config"
+	"github.com/sentdm-examples/webhook-receivers/gin/internal/config"
 )
 
 const (

@@ -12,8 +12,8 @@ from .config import load_dotenv
 DEFAULT_EVENTS = "message,contact,templates,channel"
 TEST_EVENT_TYPE = "message.delivered"
 ENV_FILE = Path(".env")
-SECRET_NAME = "SENT_DM_WEBHOOK_SECRET"
-SECRET_LINE = re.compile(rf"\s*(export\s+)?{SECRET_NAME}\s*=")
+ENV_KEY = "SENT_DM_WEBHOOK_SECRET"
+ENV_LINE = re.compile(rf"\s*(export\s+)?{ENV_KEY}\s*=")
 USAGE = "Usage: python -m receiver.cli register <https address> [--events a,b] or test."
 
 
@@ -37,9 +37,9 @@ def make_client() -> sent_dm.Sent:
 def save_secret(secret: str) -> None:
     current = ENV_FILE.read_text(encoding="utf-8").rstrip("\n") if ENV_FILE.is_file() else ""
     lines = current.split("\n") if current else []
-    entry = f"{SECRET_NAME}={secret}"
-    found = any(SECRET_LINE.match(line) for line in lines)
-    lines = [entry if SECRET_LINE.match(line) else line for line in lines]
+    entry = f"{ENV_KEY}={secret}"
+    found = any(ENV_LINE.match(line) for line in lines)
+    lines = [entry if ENV_LINE.match(line) else line for line in lines]
     if not found:
         lines.append(entry)
     fd = os.open(ENV_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -65,10 +65,10 @@ def register(address: str, events: str) -> None:
     except OSError as exc:
         fail(
             f"The webhook was created at {url}, but .env could not be written: {exc.strerror or exc}. "
-            f"Rotate its signing secret in the Sent dashboard and set {SECRET_NAME} yourself."
+            f"Rotate its signing secret in the Sent dashboard and set {ENV_KEY} yourself."
         )
     print(f"Webhook registered: {url}")
-    print(f"The signing secret was saved to .env as {SECRET_NAME}.")
+    print(f"The signing secret was saved to .env as {ENV_KEY}.")
 
 
 def send_test() -> None:

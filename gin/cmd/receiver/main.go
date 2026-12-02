@@ -14,13 +14,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/parv15/webhook-receivers/gin/internal/admin"
-	"github.com/parv15/webhook-receivers/gin/internal/config"
-	"github.com/parv15/webhook-receivers/gin/internal/db"
-	"github.com/parv15/webhook-receivers/gin/internal/handlers"
-	"github.com/parv15/webhook-receivers/gin/internal/outbox"
-	"github.com/parv15/webhook-receivers/gin/internal/refused"
-	"github.com/parv15/webhook-receivers/gin/internal/retention"
+	"github.com/sentdm-examples/webhook-receivers/gin/internal/admin"
+	"github.com/sentdm-examples/webhook-receivers/gin/internal/config"
+	"github.com/sentdm-examples/webhook-receivers/gin/internal/db"
+	"github.com/sentdm-examples/webhook-receivers/gin/internal/handlers"
+	"github.com/sentdm-examples/webhook-receivers/gin/internal/outbox"
+	"github.com/sentdm-examples/webhook-receivers/gin/internal/refused"
+	"github.com/sentdm-examples/webhook-receivers/gin/internal/retention"
 )
 
 func exitWith(message string) {

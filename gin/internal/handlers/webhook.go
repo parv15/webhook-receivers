@@ -16,9 +16,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
-	"github.com/parv15/webhook-receivers/gin/internal/db"
-	"github.com/parv15/webhook-receivers/gin/internal/refused"
-	"github.com/parv15/webhook-receivers/gin/internal/verify"
+	"github.com/sentdm-examples/webhook-receivers/gin/internal/db"
+	"github.com/sentdm-examples/webhook-receivers/gin/internal/refused"
+	"github.com/sentdm-examples/webhook-receivers/gin/internal/verify"
 )
 
 const (

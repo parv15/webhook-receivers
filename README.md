@@ -7,7 +7,7 @@
 This repository holds three small webhook receivers for the [Sent](https://sent.dm) messaging API, one each in Express, FastAPI and Gin, plus a Next.js dashboard that shows what any of them has stored. Every receiver verifies the signature over the raw body, stores each event once, keeps the latest status of every message, tells you when a person has to step in and answers in the way that lets Sent retry safely. Copy the one that matches your stack, or run all three and compare them.
 
 <p>
-  <a href="https://github.com/parv15/webhook-receivers/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/parv15/webhook-receivers/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/sentdm-examples/webhook-receivers/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/sentdm-examples/webhook-receivers/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Express 5" src="https://img.shields.io/badge/Express-5-000000?logo=express&logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white">
   <img alt="Gin" src="https://img.shields.io/badge/Gin-00ADD8?logo=go&logoColor=white">
@@ -73,7 +73,7 @@ The suite in `tests/` starts each receiver as a subprocess and runs 824 cases ag
   <img src="docs/demo.gif" alt="A scroll through the Next.js dashboard for a dental clinic: the overview with receiver status and totals, the message list, the timeline of a reminder that failed on WhatsApp and was delivered by SMS, the Needs attention list, the Refused deliveries table and the replies with a flagged STOP" width="100%">
 </p>
 
-The recording was captured from the running dashboard. The events are sample data for a fictional dental clinic that I posted to a real receiver in the same signed format Sent uses, because the Sent account behind the live tests has no WhatsApp channel. The live checks below used real deliveries.
+The recording was captured from the running dashboard. The events are sample data for a fictional dental clinic, posted to a real receiver in the same signed format Sent uses, because the Sent account behind the live tests has no WhatsApp channel. The live checks below used real deliveries.
 
 ## How it works
 
@@ -114,7 +114,7 @@ You need a [Sent](https://app.sent.dm) account with an API key, and one of: Node
 Pick a stack. FastAPI is shown first, and the other two follow the same steps.
 
 ```bash
-git clone https://github.com/parv15/webhook-receivers.git
+git clone https://github.com/sentdm-examples/webhook-receivers.git
 cd webhook-receivers/fastapi
 python3 -m venv .venv
 .venv/bin/pip install -e '.[dev]'
@@ -467,7 +467,7 @@ Each receiver keeps its verifier, its handlers, its alert outbox, its admin rout
 
 ### One click on Render
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/parv15/webhook-receivers)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/sentdm-examples/webhook-receivers)
 
 The button reads `render.yaml` and creates two services: the FastAPI receiver and the dashboard. The receiver runs on the Starter plan with a 1 GB disk, because SQLite needs a disk that survives restarts, and the free plan has neither a disk nor an always-on process. The dashboard runs on the free plan, so its first page load after a quiet period is slow.
 

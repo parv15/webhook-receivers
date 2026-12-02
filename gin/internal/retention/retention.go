@@ -6,7 +6,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/parv15/webhook-receivers/gin/internal/db"
+	"github.com/sentdm-examples/webhook-receivers/gin/internal/db"
 )
 
 func Prune(ctx context.Context, database *sql.DB, days int) error {

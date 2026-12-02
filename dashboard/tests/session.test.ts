@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHmac, scryptSync } from 'node:crypto';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { clearedCookie, isSecure, isValidSession, SESSION_COOKIE, signIn } from '@/lib/session';
 import { requestFrom, uniqueAddress } from './helpers';
@@ -17,7 +17,8 @@ afterEach(() => {
   else process.env.DASHBOARD_PASSWORD = savedPassword;
 });
 
-const sign = (password: string, expires: string) => createHmac('sha256', password).update(`dashboard-session:${expires}`).digest('base64url');
+const sign = (password: string, expires: string) =>
+  createHmac('sha256', scryptSync(password, 'dashboard-session-key', 32)).update(`dashboard-session:${expires}`).digest('base64url');
 const cookieValue = (setCookie: string) => setCookie.slice(setCookie.indexOf('=') + 1, setCookie.indexOf(';'));
 const issue = (address = uniqueAddress()) => {
   const result = signIn(requestFrom(address), PASSWORD);
