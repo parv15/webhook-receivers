@@ -151,7 +151,7 @@ The receiver does not stop your own sending. Check the contact's opt out state b
 
 ## Test without a tunnel and without real texts
 
-`scripts/simulate.py` posts signed events to a receiver. `scripts/replay.py` posts a stored event again. `scripts/seed_demo.py` fills a receiver with a day of sample data. They need only Python 3 and no extra packages.
+`scripts/simulate.py` posts signed events to a receiver. `scripts/replay.py` posts a stored event again. They need only Python 3 and no extra packages.
 
 List the scenarios, then play one:
 
@@ -168,12 +168,6 @@ Replay one stored event, for example to see what a duplicate does, or with `--ne
 ```bash
 python scripts/replay.py --db fastapi/data/events.db --event-id EVENT_ID --url http://localhost:8000/webhooks/sent --secret whsec_YOUR_SECRET
 python scripts/replay.py --db fastapi/data/events.db --event-id EVENT_ID --url http://localhost:8000/webhooks/sent --secret whsec_YOUR_SECRET --new-id
-```
-
-Fill the dashboard with sample data:
-
-```bash
-python scripts/seed_demo.py --url http://localhost:8000/webhooks/sent --secret whsec_YOUR_SECRET
 ```
 
 To test the alert path without Slack, run a small local server that accepts a POST and prints it, set `ALERT_WEBHOOK_URL=http://localhost:9000/` and play the `failed` scenario. An `http://` address is accepted when the host is `localhost`.

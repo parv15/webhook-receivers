@@ -1,4 +1,4 @@
-"""Event builders, signing and sending shared by simulate.py, replay.py and seed_demo.py.
+"""Event builders, signing and sending shared by simulate.py and replay.py.
 
 Standard library only, and written for Python 3.9 or newer.
 """

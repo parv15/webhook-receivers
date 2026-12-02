@@ -19,7 +19,7 @@ import pytest
 from conftest import OTHER_SECRET, ROOT, SECRET, admin, free_port, sign
 
 SCRIPTS = ROOT / "scripts"
-SCRIPT_FILES = ["sentsim.py", "simulate.py", "replay.py", "seed_demo.py"]
+SCRIPT_FILES = ["sentsim.py", "simulate.py", "replay.py"]
 SCENARIOS = [
     "delivered",
     "reroute",
@@ -158,7 +158,7 @@ def test_list_prints_every_scenario_with_one_sentence(tmp_path):
         assert text.endswith(".") and text.count(". ") == 0 and len(text.split()) >= 5
 
 
-@pytest.mark.parametrize("name", ["simulate.py", "replay.py", "seed_demo.py"])
+@pytest.mark.parametrize("name", ["simulate.py", "replay.py"])
 def test_help_explains_the_options(name, tmp_path):
     result = run_script(name, "--help", cwd=tmp_path)
     assert result.returncode == 0 and result.stdout.startswith("usage:")
@@ -502,34 +502,6 @@ def test_replay_arguments_are_required_and_checked(tmp_path):
     assert result.returncode == 2 and result.stderr.startswith("Error: The URL must start with")
     result = run_script("replay.py", "--db", "x.db", "--event-id", "e", "--url", "http://127.0.0.1:9/", "--secret", "%%%", cwd=tmp_path)
     assert result.returncode == 2 and "The secret is not valid base64" in result.stderr
-
-
-def test_seed_demo_fills_the_dashboard_and_is_safe_to_run_twice(srv, tmp_path):
-    args = ["--url", srv.url + "/webhooks/sent", "--secret", SECRET]
-    first = run_script("seed_demo.py", *args, cwd=tmp_path)
-    assert first.returncode == 0, first.stdout + first.stderr
-    assert {a["result"] for _l, _s, a in answers(first)} <= {"processed", "duplicate"}
-    second = run_script("seed_demo.py", *args, cwd=tmp_path)
-    assert second.returncode == 0, second.stdout + second.stderr
-    again = answers(second)
-    assert len(again) == len(answers(first)) == 34 and {a["result"] for _l, _s, a in again} == {"duplicate"}
-    labels = [label for label, _s, _a in again]
-    assert labels[0].startswith("Grace Liu: queued") and labels[-1] == "Sofia Alvarez: opt_out"
-    events = stored(srv, again)
-    found = replies(srv)
-    texts = {r["text"] for r in found.values()}
-    assert {"Do I need to bring my insurance card?", "STOP", "C", QUESTION} <= texts
-    assert opt_outs(srv)["+14155550112"]["optedOut"] is True and opt_outs(srv)["+14155550104"]["optedOut"] is True
-    by_phone = {}
-    for event in events:
-        if event["event"] == "message.queued":
-            by_phone[event["payload"]["outbound_number"]] = message(srv, event["messageId"])
-    assert by_phone["+14155550110"]["status"] == "FAILED" and by_phone["+14155550110"]["reasonCode"] == "DELIVERY_003"
-    assert by_phone["+14155550113"]["status"] == "BLOCKED" and by_phone["+14155550113"]["reasonCode"] == "BUSINESS_003"
-    assert by_phone["+14155550102"]["status"] == "DELIVERED" and by_phone["+14155550102"]["channel"] == "sms"
-    older = [e for e in events if e["payload"].get("outbound_number") == "+14155550110"][0]
-    morning = [e for e in events if e["payload"].get("outbound_number") == "+14155550100"][0]
-    assert older["timestamp"] < morning["timestamp"]
 
 
 def test_every_script_runs_from_any_directory_and_keeps_secrets_out_of_output(srv, tmp_path):
