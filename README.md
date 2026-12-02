@@ -45,7 +45,7 @@ The receiver covers the listening half of that story. It does not send texts. It
 
 What you get that a code snippet does not: three receivers that behave the same way and pass the same black-box suite, a message status that stays correct when events arrive late or twice, an alert outbox that never slows the webhook answer, a dashboard that shows what actually happened to each message, simulation scripts that need no tunnel, and commands that register the webhook and ask Sent for a test delivery.
 
-The suite in `tests/` starts each receiver as a subprocess and runs 820 cases against it, 2396 in total. The cases cover signature edge cases, timestamps, malformed bodies, the message projection, replies and opt outs, the alert outbox, the attention list, the refused deliveries, the admin API, the commands against a local fake Sent API, the simulation scripts, shutdown, busy databases and eight parallel deliveries. The dashboard has 223 more tests under `npm test`. CI runs both.
+The suite in `tests/` starts each receiver as a subprocess and runs 824 cases against it, 2402 in total. The cases cover signature edge cases, timestamps, malformed bodies, the message projection, replies and opt outs, the alert outbox, the attention list, the refused deliveries, the admin API, the commands against a local fake Sent API, the simulation scripts, shutdown, busy databases and eight parallel deliveries. The dashboard has 223 more tests under `npm test`. CI runs both.
 
 ## What this repo solves
 
@@ -65,7 +65,15 @@ The suite in `tests/` starts each receiver as a subprocess and runs 820 cases ag
 | Testing without a tunnel or a real text | `scripts/simulate.py` posts signed events for the clinic scenarios to a local receiver. |
 | Knowing what arrived | A Next.js dashboard lists events, messages, replies and opt outs with a timeline for each message. |
 
-**Contents:** [The problem](#the-problem) · [The Maple Street Dental scenario](#the-maple-street-dental-scenario) · [How it works](#how-it-works) · [The three receivers](#the-three-receivers) · [Quick start](#quick-start) · [Simulating Sent](#simulating-sent) · [What each event does](#what-each-event-does) · [Needs attention and alerts](#needs-attention-and-alerts) · [Key integration points](#key-integration-points) · [Failure behavior](#failure-behavior) · [Security design](#security-design) · [Configuration](#configuration) · [API](#api) · [Project layout](#project-layout) · [Deploying](#deploying) · [FAQ](#faq)
+**Contents:** [The problem](#the-problem) · [The Maple Street Dental scenario](#the-maple-street-dental-scenario) · [Demo](#demo) · [How it works](#how-it-works) · [The three receivers](#the-three-receivers) · [Quick start](#quick-start) · [Simulating Sent](#simulating-sent) · [Screenshots](#screenshots) · [What each event does](#what-each-event-does) · [Needs attention and alerts](#needs-attention-and-alerts) · [Key integration points](#key-integration-points) · [Failure behavior](#failure-behavior) · [Security design](#security-design) · [Configuration](#configuration) · [API](#api) · [Project layout](#project-layout) · [Deploying](#deploying) · [FAQ](#faq)
+
+## Demo
+
+<p align="center">
+  <img src="docs/demo.gif" alt="A scroll through the Next.js dashboard for a dental clinic: the overview with receiver status and totals, the message list, the timeline of a reminder that failed on WhatsApp and was delivered by SMS, the Needs attention list, the Refused deliveries table and the replies with a flagged STOP" width="100%">
+</p>
+
+The recording was captured from the running dashboard. The events are sample data for a fictional dental clinic that I posted to a real receiver in the same signed format Sent uses, because the Sent account behind the live tests has no WhatsApp channel. The live checks below used real deliveries.
 
 ## How it works
 
@@ -176,6 +184,12 @@ python scripts/simulate.py --url http://localhost:8000/webhooks/sent --secret wh
 
 The scenarios for a delivered reminder, a failure and the patient's replies are `delivered`, `reroute`, `failed`, `blocked`, `filtered`, `reply-confirm`, `reply-reschedule`, `reply-question`, `stop` and `dental-reminder`. The scenarios that the receiver must refuse or deduplicate are `bad-signature`, `old-timestamp`, `duplicate`, `missing-headers` and `wrong-secret`. The command exits with 0 when every answer is the one the scenario expects, so a refusal scenario passes when the receiver refuses it. Options are `--legacy` to sign with the version 1 headers, `--phone` to set the patient's number (the default is `+14155550100`) and `--delay` to wait that many seconds between events.
 
+Fill the dashboard with a day of sample data:
+
+```bash
+python scripts/seed_demo.py --url http://localhost:8000/webhooks/sent --secret whsec_YOUR_SECRET
+```
+
 Post one stored event again with a fresh timestamp. The default answers `duplicate`, and `--new-id` processes it as a new delivery. Use an id from the `events` table of the database that the receiver uses:
 
 ```bash
@@ -188,6 +202,53 @@ After a refusal scenario, read `GET /api/refused` to see the entry, as [docs/tro
 ## Live checks
 
 All three receivers were registered with a real Sent account through their own `register` commands, one after the other behind the same tunnel. Each one answered the `test` command, then received a real text sent to a verified number and stored `message.queued`, `message.routed`, `message.sent` and `message.delivered` as version 2 deliveries, ending with the message as `DELIVERED`. The webhooks were deleted afterwards. The account has no WhatsApp channel, so a real WhatsApp to SMS reroute was not run. The reroute is covered by tests that post the same sequence of signed events.
+
+## Screenshots
+
+The screenshots come from the running dashboard with sample data for a fictional dental clinic.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/overview.png" alt="Dashboard overview with the receiver status, the totals and the events table"></td>
+    <td width="50%"><img src="docs/screenshots/messages.png" alt="Message list with a status for each message and the reason code for failed ones"></td>
+  </tr>
+  <tr>
+    <td align="center">The overview shows the receiver status and every stored event.</td>
+    <td align="center">The message list shows the latest status of each reminder.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/attention.png" alt="The Needs attention page with failed and blocked reminders, a patient reply and the alert outbox counts"></td>
+    <td width="50%"><img src="docs/screenshots/refused.png" alt="The Refused deliveries page with the check, the header names, the body size and the clock skew of each refused delivery"></td>
+  </tr>
+  <tr>
+    <td align="center">The Needs attention page lists the reminders and replies that a person has to handle.</td>
+    <td align="center">The Refused deliveries page shows which check turned each delivery away.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/route-timeline.png" alt="Timeline of a message that failed on WhatsApp and was delivered by SMS"></td>
+    <td width="50%"><img src="docs/screenshots/failed-message.png" alt="A failed message with the reason code DELIVERY_003 and its reason"></td>
+  </tr>
+  <tr>
+    <td align="center">A reroute shows the failed WhatsApp route and the SMS route that delivered.</td>
+    <td align="center">A failed message keeps its reason code and reason.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/replies.png" alt="Inbound replies with STOP and HELP flagged as compliance keywords"></td>
+    <td width="50%"><img src="docs/screenshots/payload.png" alt="Dialog with the parsed payload of a message.failed event"></td>
+  </tr>
+  <tr>
+    <td align="center">Replies flag the keywords that Sent handles itself.</td>
+    <td align="center">Any event opens its parsed payload.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/sign-in.png" alt="Dashboard sign in page"></td>
+    <td width="50%" align="center"><img src="docs/screenshots/mobile.png" alt="The dashboard overview on a phone" width="260"></td>
+  </tr>
+  <tr>
+    <td align="center">The dashboard sits behind a password because it shows phone numbers.</td>
+    <td align="center">The pages stack into cards on a phone.</td>
+  </tr>
+</table>
 
 ## What each event does
 
@@ -391,11 +452,12 @@ dashboard/             Next.js dashboard for any of the three
 tests/                 Black-box suite that starts each receiver as a subprocess
 scripts/simulate.py    Posts signed scenario events to a receiver
 scripts/replay.py      Posts a stored event again with a fresh signature
-scripts/sentsim.py     Shared signing and scenario code for the two scripts above
+scripts/seed_demo.py   Fills a receiver with a day of sample data
+scripts/sentsim.py     Shared signing and scenario code for the three scripts above
 scripts/lint_prose.py  Prose check used by CI
 docs/troubleshooting.md Why a delivery is refused or missing, and the fix
 docs/use-cases.md      Recipes for Maple Street Dental
-docs/                  Also the banner and the diagram
+docs/                  Also the banner, diagram, screenshots and the demo recording
 render.yaml            Render blueprint for the FastAPI receiver and the dashboard
 ```
 
