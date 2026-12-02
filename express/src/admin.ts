@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 import type { Config } from './config.ts';
+import { recentRefusals } from './refused.ts';
 import { safeEqual } from './verify.ts';
 
 export class HttpError extends Error {
@@ -201,6 +202,117 @@ export function adminRouter(config: Config, db: DatabaseSync): Router {
         optOuts: count('SELECT COUNT(*) AS n FROM opt_outs'),
         byField,
       });
+    })
+    .all(methodNotAllowed);
+
+  const FAILED_STATUSES = "('FAILED', 'BLOCKED', 'FILTERED')";
+  const openMessages = `FROM messages m WHERE m.status IN ${FAILED_STATUSES} AND NOT EXISTS (
+      SELECT 1 FROM resolved r WHERE r.item_id = 'message:' || m.message_id
+        AND r.resolved_at >= m.updated_at)`;
+  const openReplies = `FROM replies p WHERE p.compliance_keyword = 0 AND NOT EXISTS (
+      SELECT 1 FROM resolved r WHERE r.item_id = 'reply:' || p.message_id)`;
+
+  const outboxPhone = (messageId: string): string | null => {
+    for (const row of all(
+      'SELECT body FROM events WHERE message_id = ? ORDER BY seq DESC',
+      messageId,
+    )) {
+      try {
+        const phone = (JSON.parse(String(row.body)) as { payload?: { outbound_number?: unknown } })
+          .payload?.outbound_number;
+        if (typeof phone === 'string') return phone;
+      } catch {}
+    }
+    return null;
+  };
+
+  router
+    .route('/attention')
+    .get(auth, (req, res) => {
+      const limit = limitParam(req);
+      const messages = all(
+        `SELECT m.* ${openMessages} ORDER BY m.updated_at DESC, m.message_id LIMIT ?`,
+        limit,
+      ).map((row) => ({
+        id: `message:${row.message_id}`,
+        kind: 'message',
+        messageId: row.message_id,
+        status: row.status,
+        channel: row.channel,
+        reasonCode: row.reason_code,
+        reason: row.reason,
+        phone: outboxPhone(String(row.message_id)),
+        text: null,
+        at: String(row.updated_at),
+      }));
+      const replies = all(
+        `SELECT p.* ${openReplies} ORDER BY p.received_at DESC, p.message_id LIMIT ?`,
+        limit,
+      ).map((row) => ({
+        id: `reply:${row.message_id}`,
+        kind: 'reply',
+        messageId: row.message_id,
+        status: null,
+        channel: row.channel,
+        reasonCode: null,
+        reason: null,
+        phone: row.from_number,
+        text: row.text,
+        at: String(row.received_at),
+      }));
+      const items = [...messages, ...replies]
+        .sort((a, b) => (a.at === b.at ? (a.id < b.id ? -1 : 1) : a.at < b.at ? 1 : -1))
+        .slice(0, limit);
+      const last = all(
+        'SELECT last_error FROM outbox WHERE last_error IS NOT NULL AND sent_at IS NULL ORDER BY id DESC LIMIT 1',
+      )[0];
+      res.json({
+        items,
+        total:
+          count(`SELECT COUNT(*) AS n ${openMessages}`) +
+          count(`SELECT COUNT(*) AS n ${openReplies}`),
+        outbox: {
+          enabled: config.alertWebhookUrl !== '',
+          pending: count(
+            'SELECT COUNT(*) AS n FROM outbox WHERE sent_at IS NULL AND failed_at IS NULL',
+          ),
+          sent: count('SELECT COUNT(*) AS n FROM outbox WHERE sent_at IS NOT NULL'),
+          failed: count('SELECT COUNT(*) AS n FROM outbox WHERE failed_at IS NOT NULL'),
+          lastError: last ? last.last_error : null,
+        },
+      });
+    })
+    .all(methodNotAllowed);
+
+  router
+    .route('/attention/:id/resolve')
+    .post(auth, (req, res) => {
+      const id = String(req.params.id);
+      const colon = id.indexOf(':');
+      const kind = id.slice(0, colon);
+      const messageId = id.slice(colon + 1);
+      const sql =
+        kind === 'message'
+          ? `SELECT 1 AS n FROM messages WHERE message_id = ? AND status IN ${FAILED_STATUSES}`
+          : kind === 'reply'
+            ? 'SELECT 1 AS n FROM replies WHERE message_id = ? AND compliance_keyword = 0'
+            : null;
+      if (colon < 0 || sql === null || all(sql, messageId).length === 0) {
+        throw new HttpError(404, 'not_found', 'No open item with that id.');
+      }
+      const resolvedAt = new Date().toISOString();
+      db.prepare(
+        `INSERT INTO resolved (item_id, resolved_at) VALUES (?, ?)
+         ON CONFLICT(item_id) DO UPDATE SET resolved_at = excluded.resolved_at`,
+      ).run(id, resolvedAt);
+      res.json({ id, resolvedAt });
+    })
+    .all(methodNotAllowed);
+
+  router
+    .route('/refused')
+    .get(auth, (_req, res) => {
+      res.json({ refused: recentRefusals() });
     })
     .all(methodNotAllowed);
 

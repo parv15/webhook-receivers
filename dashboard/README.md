@@ -8,6 +8,8 @@ Pages:
 - `/messages` lists every message with its status. `/messages/<id>` shows the timeline of its events and its current channel, reason code and reason.
 - `/replies` lists inbound texts and flags compliance keywords such as STOP.
 - `/opt-outs` lists the latest opt out choice of each contact.
+- `/attention` lists failed, blocked and filtered messages and replies that are not STOP or HELP. The `Mark handled` button removes an item from the list. A line above the list shows the alert outbox counts and the last error, or says that alerts are off.
+- `/refused` lists the last refused webhook deliveries with the check that refused each one, the header names, the body size and the clock skew. It also explains each code.
 
 ## Run
 
@@ -34,7 +36,7 @@ A variable that is already set in the process environment wins over `.env`.
 
 ## How it works
 
-- Server components fetch the receiver directly with the bearer token. The live parts of each page poll `/api/receiver/<path>` every 5 seconds. That route needs a session, accepts only `GET`, and forwards only `events`, `messages`, `messages/<id>`, `replies`, `opt-outs` and `stats` with their query string.
+- Server components fetch the receiver directly with the bearer token. The live parts of each page poll `/api/receiver/<path>` every 5 seconds. That route needs a session and forwards `GET` for `events`, `messages`, `messages/<id>`, `replies`, `opt-outs`, `stats`, `attention` and `refused` with their query string. It also forwards `POST attention/<id>/resolve` for ids that start with `message:` or `reply:`, and it rejects that request when an `Origin` header names a different host.
 - Sign in sets a signed `HttpOnly` cookie that lasts 12 hours. After 5 wrong passwords within 5 minutes a client address gets a 429. The address comes from `X-Forwarded-For`, so run the dashboard behind a proxy that sets it.
 - When the receiver is down, rejects the token or has no `ADMIN_TOKEN`, the pages say so and name the setting to fix.
 - Times are shown in `America/New_York`. Change `TIME_ZONE` in `lib/format.ts` to use another zone.

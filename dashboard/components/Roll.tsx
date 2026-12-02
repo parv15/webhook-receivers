@@ -19,7 +19,7 @@ type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & {
 
 export function RollButton({ text, className = '', type = 'button', ...rest }: ButtonProps) {
   return (
-    <button {...rest} type={type} className={`btn ${className}`.trim()} aria-label={text}>
+    <button aria-label={text} {...rest} type={type} className={`btn ${className}`.trim()}>
       <Roll text={text} />
     </button>
   );

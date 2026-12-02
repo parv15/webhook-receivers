@@ -6,6 +6,10 @@ export interface Config {
   databasePath: string;
   retentionDays: number;
   port: number;
+  alertWebhookUrl: string;
+  alertRetryAttempts: number;
+  alertBackoffMs: number;
+  alertTimeoutMs: number;
 }
 
 const QUOTES = '\'"`';
@@ -49,6 +53,29 @@ function whole(
   return parsed;
 }
 
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function alertUrl(value: string | undefined): string {
+  const text = value?.trim() ?? '';
+  if (text === '') return '';
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    url = new URL('about:blank');
+  }
+  const allowed =
+    /^[a-z]+:\/\/[^/]/i.test(text) &&
+    url.hostname !== '' &&
+    (url.protocol === 'https:' || (url.protocol === 'http:' && LOCAL_HOSTS.has(url.hostname)));
+  if (!allowed) {
+    throw new Error(
+      'ALERT_WEBHOOK_URL must be an https:// address, or an http:// address on localhost.',
+    );
+  }
+  return text;
+}
+
 export function loadConfig(): Config {
   loadEnvFile();
   const env = process.env;
@@ -58,5 +85,9 @@ export function loadConfig(): Config {
     databasePath: env.DATABASE_PATH || './data/events.db',
     retentionDays: whole('RETENTION_DAYS', env.RETENTION_DAYS, 30, 0, 36500),
     port: whole('PORT', env.PORT, 3000, 1, 65535),
+    alertWebhookUrl: alertUrl(env.ALERT_WEBHOOK_URL),
+    alertRetryAttempts: whole('ALERT_RETRY_ATTEMPTS', env.ALERT_RETRY_ATTEMPTS, 5, 1, 20),
+    alertBackoffMs: whole('ALERT_BACKOFF_MS', env.ALERT_BACKOFF_MS, 5000, 0, 3600000),
+    alertTimeoutMs: whole('ALERT_TIMEOUT_MS', env.ALERT_TIMEOUT_MS, 10000, 100, 60000),
   };
 }

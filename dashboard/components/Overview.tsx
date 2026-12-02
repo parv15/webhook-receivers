@@ -1,8 +1,9 @@
 'use client';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { EVENT_FIELDS, type EventsPage, type Initial, type ReceiverStatus, type Stats } from '@/lib/types';
+import { type Attention, EVENT_FIELDS, type EventsPage, type Initial, type ReceiverStatus, type RefusedEntry, type Stats } from '@/lib/types';
 import { countLabel, formatCount, formatTime, stackLabel } from '@/lib/format';
 import { useEventFeed, useLive } from '@/lib/live';
 import { EventsTable } from './EventsTable';
@@ -17,6 +18,8 @@ export interface OverviewInitial {
   status: ReceiverStatus;
   stats: Initial<Stats>;
   events: Initial<EventsPage>;
+  attention: Initial<Attention>;
+  refused: Initial<{ refused: RefusedEntry[] }>;
 }
 
 const ADMIN_API: Record<string, { text: string; tone: 'bad' | 'warn' | 'plain' }> = {
@@ -37,6 +40,8 @@ export function Overview({ initial }: { initial: OverviewInitial }) {
   const stats = useLive<Stats>('stats', initial.stats, paused);
   const last = useLive<EventsPage>('events?limit=1', newest, paused);
   const feed = useEventFeed(field, initial.events, paused);
+  const attention = useLive<Attention>('attention?limit=1', initial.attention, paused);
+  const refused = useLive<{ refused: RefusedEntry[] }>('refused', initial.refused, paused);
 
   const problem = stats.problem ?? last.problem ?? feed.problem;
   const unreachable = problem?.code === 'receiver_unreachable';
@@ -116,6 +121,20 @@ export function Overview({ initial }: { initial: OverviewInitial }) {
               <small>{label}</small>
             </div>
           ))}
+        </div>
+      </section>
+
+      <section className="band tight">
+        <h2 className="sr-only">Items to look at</h2>
+        <div className="stats pair">
+          <Link className="stat link" href="/attention">
+            <span>{attention.data ? formatCount(attention.data.total) : <em className="faint">n/a</em>}</span>
+            <small>Needs attention</small>
+          </Link>
+          <Link className="stat link" href="/refused">
+            <span>{refused.data ? formatCount(refused.data.refused.length) : <em className="faint">n/a</em>}</span>
+            <small>Refused deliveries</small>
+          </Link>
         </div>
       </section>
 

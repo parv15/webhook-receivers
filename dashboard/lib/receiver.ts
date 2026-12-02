@@ -17,10 +17,11 @@ const invalidResponse = () => fail(502, 'receiver_invalid_response', 'The server
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-export async function receiverGet<T>(path: string, search = ''): Promise<Result<T>> {
+async function receiverCall<T>(method: 'GET' | 'POST', path: string, search: string): Promise<Result<T>> {
   let response: Response;
   try {
     response = await fetch(`${receiverUrl()}/api/${path}${search}`, {
+      method,
       headers: { authorization: `Bearer ${adminToken()}` },
       cache: 'no-store',
       redirect: 'manual',
@@ -42,6 +43,10 @@ export async function receiverGet<T>(path: string, search = ''): Promise<Result<
   if (response.status >= 500 || !code) return fail(502, 'receiver_error', `The receiver answered with an error (status ${response.status}). Check the receiver logs.`);
   return invalidResponse();
 }
+
+export const receiverGet = <T>(path: string, search = '') => receiverCall<T>('GET', path, search);
+
+export const receiverPost = <T>(path: string) => receiverCall<T>('POST', path, '');
 
 export async function receiverStatus(): Promise<ReceiverStatus> {
   const base = receiverUrl();

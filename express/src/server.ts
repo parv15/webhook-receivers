@@ -1,6 +1,7 @@
 import { createApp } from './app.ts';
 import { type Config, loadConfig } from './config.ts';
 import { openDatabase } from './db.ts';
+import { startOutbox } from './outbox.ts';
 import { startRetention } from './retention.ts';
 
 function exitWith(message: string): never {
@@ -31,6 +32,7 @@ try {
   exitWith(`Cannot open the database at ${config.databasePath}: ${reason(error)}`);
 }
 startRetention(db, config.retentionDays);
+const outbox = config.alertWebhookUrl === '' ? null : startOutbox(db, config);
 
 const server = createApp(config, db).listen(config.port, () => {
   console.log(`Webhook receiver listening on port ${config.port}`);
@@ -44,11 +46,13 @@ server.on('error', (error: NodeJS.ErrnoException) => {
 });
 
 function shutdown() {
-  server.close(() => {
-    db.close();
-    process.exit(0);
-  });
   setTimeout(() => process.exit(0), 5000).unref();
+  void (outbox?.stop() ?? Promise.resolve()).then(() => {
+    server.close(() => {
+      db.close();
+      process.exit(0);
+    });
+  });
 }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

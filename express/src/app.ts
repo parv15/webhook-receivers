@@ -10,6 +10,7 @@ import { adminRouter, HttpError } from './admin.ts';
 import type { Config } from './config.ts';
 import { inTransaction, normalizeTime } from './db.ts';
 import { handleDelivery, type JsonObject } from './handlers.ts';
+import { recordRefusal } from './refused.ts';
 import { signatureMatches, TOLERANCE_SECONDS } from './verify.ts';
 
 const MAX_BODY_BYTES = 1048576;
@@ -93,7 +94,11 @@ function webhookRoute(config: Config, db: DatabaseSync): RequestHandler {
             rawText,
           );
         if (inserted.changes === 0) return true;
-        handleDelivery(db, { envelope, payload, eventTime, receivedAt });
+        handleDelivery(
+          db,
+          { eventId, envelope, payload, eventTime, receivedAt },
+          config.alertWebhookUrl !== '',
+        );
         return false;
       });
       res.json({ result: duplicate ? 'duplicate' : 'processed', eventId });
@@ -104,13 +109,17 @@ function webhookRoute(config: Config, db: DatabaseSync): RequestHandler {
   };
 }
 
-const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
+const isWebhookPost = (req: Request) => req.method === 'POST' && req.path === '/webhooks/sent';
+
+const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   if (res.headersSent) return;
   if (err instanceof HttpError) {
+    if (isWebhookPost(req)) recordRefusal(req, err.status, err.code);
     res.status(err.status).json({ error: err.message, code: err.code });
     return;
   }
   if (err?.type === 'entity.too.large') {
+    if (isWebhookPost(req)) recordRefusal(req, 413, 'payload_too_large');
     res.status(413).json({ error: 'The body is larger than 1 MiB.', code: 'payload_too_large' });
     return;
   }

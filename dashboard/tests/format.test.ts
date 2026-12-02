@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { countLabel, eventLabel, formatCount, formatTime, stackLabel, statusTone, summarize } from '@/lib/format';
+import { countLabel, eventLabel, formatBodyBytes, formatCount, formatSkew, formatTime, outboxLine, REFUSED_CODE_LIST, refusedExplanation, stackLabel, statusTone, summarize } from '@/lib/format';
 import type { ReceiverEvent } from '@/lib/types';
 
 const event = (field: string, name: string | null, payload: Record<string, unknown>): ReceiverEvent => ({
@@ -215,5 +215,87 @@ describe('countLabel', () => {
 
   test('formats a large limit with separators', () => {
     assert.equal(countLabel(1500, 'event', 1000), 'Latest 1,000 events');
+  });
+});
+
+describe('outboxLine', () => {
+  const outbox = { enabled: true, pending: 0, sent: 2, failed: 1, lastError: null };
+
+  test('says alerts are off when the outbox is disabled, whatever the counts are', () => {
+    assert.equal(outboxLine({ ...outbox, enabled: false }), 'Alerts are off.');
+  });
+
+  test('gives the three counts when alerts are on', () => {
+    assert.equal(outboxLine(outbox), 'Alerts are on with 0 pending, 2 sent and 1 failed.');
+  });
+
+  test('adds the last error when there is one', () => {
+    assert.equal(outboxLine({ ...outbox, lastError: 'HTTP 500' }), 'Alerts are on with 0 pending, 2 sent and 1 failed. The last error was HTTP 500.');
+  });
+
+  test('groups large counts', () => {
+    assert.match(outboxLine({ ...outbox, sent: 12345 }), /12,345 sent/);
+  });
+});
+
+describe('refusedExplanation', () => {
+  test('describes every code the receivers record with a sentence', () => {
+    assert.deepEqual(REFUSED_CODE_LIST, [
+      'secret_not_configured',
+      'payload_too_large',
+      'missing_headers',
+      'invalid_timestamp',
+      'timestamp_out_of_range',
+      'signature_mismatch',
+      'invalid_payload',
+      'processing_failed',
+    ]);
+    for (const code of REFUSED_CODE_LIST) assert.match(refusedExplanation(code), /^[A-Z].*\.$/);
+  });
+
+  test('has no dash characters in any explanation', () => {
+    for (const code of [...REFUSED_CODE_LIST, 'other']) assert.doesNotMatch(refusedExplanation(code), /[\u2013\u2014]/);
+  });
+
+  test('gives a generic sentence for an unknown code', () => {
+    assert.equal(refusedExplanation('made_up'), 'The receiver gave a code that this dashboard does not describe.');
+  });
+});
+
+describe('formatBodyBytes', () => {
+  test('says the body was not read for null', () => {
+    assert.equal(formatBodyBytes(null), 'Not read');
+  });
+
+  test('uses the singular for one byte and groups thousands', () => {
+    assert.deepEqual([formatBodyBytes(0), formatBodyBytes(1), formatBodyBytes(1048576)], ['0 bytes', '1 byte', '1,048,576 bytes']);
+  });
+});
+
+describe('formatSkew', () => {
+  test('says not known for null', () => {
+    assert.equal(formatSkew(null), 'Not known');
+  });
+
+  test('says none for zero', () => {
+    assert.equal(formatSkew(0), 'None');
+  });
+
+  test('treats a positive skew as a timestamp in the past', () => {
+    assert.equal(formatSkew(1), '1 second in the past');
+    assert.equal(formatSkew(45), '45 seconds in the past');
+  });
+
+  test('treats a negative skew as a timestamp in the future', () => {
+    assert.equal(formatSkew(-90), '90 seconds in the future');
+  });
+
+  test('switches units at 2 minutes, 2 hours and 2 days', () => {
+    assert.equal(formatSkew(119), '119 seconds in the past');
+    assert.equal(formatSkew(120), '2 minutes in the past');
+    assert.equal(formatSkew(7199), '119 minutes in the past');
+    assert.equal(formatSkew(-7200), '2 hours in the future');
+    assert.equal(formatSkew(172799), '47 hours in the past');
+    assert.equal(formatSkew(172800), '2 days in the past');
   });
 });

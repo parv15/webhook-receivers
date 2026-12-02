@@ -24,6 +24,8 @@ services:
         sync: false
       - key: RETENTION_DAYS
         value: 30
+      - key: ALERT_WEBHOOK_URL
+        sync: false
 
   - type: web
     runtime: node

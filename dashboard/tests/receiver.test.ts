@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
-import { initial, receiverGet, receiverStatus } from '@/lib/receiver';
+import { initial, receiverGet, receiverPost, receiverStatus } from '@/lib/receiver';
 import { closedPortUrl, type FakeReceiver, sendJson, startFakeReceiver } from './helpers';
 
 let fake: FakeReceiver;
@@ -156,6 +156,52 @@ describe('receiverGet', () => {
     };
     const result = await receiverGet('stats');
     assert.deepEqual(fake.seen.map((seen) => seen.url), ['/api/stats']);
+    assert.equal(result.ok ? '' : result.problem.code, 'receiver_error');
+  });
+});
+
+describe('receiverPost', () => {
+  test('sends a POST with the bearer token and no query string', async () => {
+    answer(200, { id: 'message:msg-1', resolvedAt: '2026-01-15T17:30:05.000Z' });
+    const result = await receiverPost('attention/message%3Amsg-1/resolve');
+    assert.deepEqual([fake.seen[0]?.method, fake.seen[0]?.url, fake.seen[0]?.authorization], ['POST', '/api/attention/message%3Amsg-1/resolve', 'Bearer admin-token-1']);
+    assert.deepEqual(result, { ok: true, data: { id: 'message:msg-1', resolvedAt: '2026-01-15T17:30:05.000Z' } });
+  });
+
+  test('maps 404 not_found to a 404 not_found problem', async () => {
+    answer(404, { error: 'missing', code: 'not_found' });
+    const result = await receiverPost('attention/reply%3Ax/resolve');
+    assert.deepEqual(result.ok ? null : [result.status, result.problem.code], [404, 'not_found']);
+  });
+
+  test('maps 401 to receiver_unauthorized and 403 admin_disabled to receiver_admin_disabled', async () => {
+    answer(401, { code: 'unauthorized' });
+    const first = await receiverPost('attention/reply%3Ax/resolve');
+    assert.equal(first.ok ? '' : first.problem.code, 'receiver_unauthorized');
+    answer(403, { code: 'admin_disabled' });
+    const second = await receiverPost('attention/reply%3Ax/resolve');
+    assert.equal(second.ok ? '' : second.problem.code, 'receiver_admin_disabled');
+  });
+
+  test('maps 500, a non object body and a refused connection like receiverGet', async () => {
+    answer(500, {});
+    const server = await receiverPost('attention/reply%3Ax/resolve');
+    assert.deepEqual(server.ok ? null : [server.status, server.problem.code], [502, 'receiver_error']);
+    answer(200, []);
+    const invalid = await receiverPost('attention/reply%3Ax/resolve');
+    assert.equal(invalid.ok ? '' : invalid.problem.code, 'receiver_invalid_response');
+    process.env.RECEIVER_URL = await closedPortUrl();
+    const down = await receiverPost('attention/reply%3Ax/resolve');
+    assert.deepEqual(down.ok ? null : [down.status, down.problem.code], [502, 'receiver_unreachable']);
+  });
+
+  test('does not follow a redirect', async () => {
+    fake.handler = (_request, response) => {
+      response.writeHead(302, { location: '/elsewhere' });
+      response.end();
+    };
+    const result = await receiverPost('attention/reply%3Ax/resolve');
+    assert.deepEqual(fake.seen.map((seen) => seen.url), ['/api/attention/reply%3Ax/resolve']);
     assert.equal(result.ok ? '' : result.problem.code, 'receiver_error');
   });
 });

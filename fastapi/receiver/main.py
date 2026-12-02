@@ -14,10 +14,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from . import admin
+from . import admin, refused
 from .config import MAX_BODY_BYTES, MAX_NESTING, load_config
 from .db import connect, init_db, now_iso, parse_time
 from .handlers import apply_event
+from .outbox import run_worker
 from .retention import prune, prune_every_hour
 from .verify import HeaderError, check_timestamp, read_headers, signature_matches
 
@@ -73,7 +74,13 @@ async def read_limited_body(request: Request) -> bytes:
 
 
 def store_delivery(
-    path: str, event_id: str, version: int, body: str, envelope: dict[str, Any], payload: dict[str, Any]
+    path: str,
+    event_id: str,
+    version: int,
+    body: str,
+    envelope: dict[str, Any],
+    payload: dict[str, Any],
+    alerts: bool,
 ) -> str:
     received_at = now_iso()
     event = envelope.get("event")
@@ -101,7 +108,7 @@ def store_delivery(
             if cursor.rowcount == 0:
                 con.execute("ROLLBACK")
                 return "duplicate"
-            apply_event(con, envelope["field"], event_name, payload, event_at, received_at)
+            apply_event(con, event_id, envelope["field"], event_name, payload, event_at, received_at, alerts)
             con.execute("COMMIT")
             return "processed"
         except BaseException:
@@ -129,12 +136,18 @@ def create_app() -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        task = None
+        tasks: list[asyncio.Task[None]] = []
         if config.retention_days > 0:
-            task = asyncio.create_task(prune_every_hour(config.database_path, config.retention_days))
-        yield
-        if task:
-            task.cancel()
+            tasks.append(asyncio.create_task(prune_every_hour(config.database_path, config.retention_days)))
+        if config.alert_webhook_url:
+            tasks.append(asyncio.create_task(run_worker(config)))
+        try:
+            yield
+        finally:
+            for task in tasks:
+                task.cancel()
+            # Wait so a cancelled alert request is closed before the server stops.
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
     app.state.config = config
@@ -181,19 +194,23 @@ def create_app() -> FastAPI:
 
     @app.post("/webhooks/sent")
     async def receive(request: Request) -> JSONResponse:
+        def refuse(status: int, code: str, message: str, body_bytes: int | None) -> JSONResponse:
+            refused.record(request.headers, status, code, body_bytes)
+            return error_response(status, code, message)
+
         if not config.webhook_secret:
-            return error_response(503, "secret_not_configured", "SENT_DM_WEBHOOK_SECRET is not set.")
+            return refuse(503, "secret_not_configured", "SENT_DM_WEBHOOK_SECRET is not set.", None)
         try:
             body = await read_limited_body(request)
         except PayloadTooLarge:
-            return error_response(413, "payload_too_large", "The request body is larger than 1 MiB.")
+            return refuse(413, "payload_too_large", "The request body is larger than 1 MiB.", None)
         try:
             delivery = read_headers(request.headers)
             check_timestamp(delivery.timestamp, time.time())
         except HeaderError as exc:
-            return error_response(exc.status, exc.code, exc.message)
+            return refuse(exc.status, exc.code, exc.message, len(body))
         if not signature_matches(config.webhook_secret, delivery, body):
-            return error_response(401, "signature_mismatch", "The signature does not match.")
+            return refuse(401, "signature_mismatch", "The signature does not match.", len(body))
         text = ""
         try:
             text = body.decode("utf-8")
@@ -208,13 +225,20 @@ def create_app() -> FastAPI:
             or not isinstance(envelope.get("field"), str)
             or not isinstance(payload, dict)
         ):
-            return error_response(400, "invalid_payload", "The body must be a JSON object with a string field.")
+            return refuse(400, "invalid_payload", "The body must be a JSON object with a string field.", len(body))
         try:
             result = await run_in_threadpool(
-                store_delivery, config.database_path, delivery.event_id, delivery.version, text, envelope, payload
+                store_delivery,
+                config.database_path,
+                delivery.event_id,
+                delivery.version,
+                text,
+                envelope,
+                payload,
+                bool(config.alert_webhook_url),
             )
         except Exception:
-            return error_response(500, "processing_failed", "The event could not be processed. Retry later.")
+            return refuse(500, "processing_failed", "The event could not be processed. Retry later.", len(body))
         return JSONResponse({"result": result, "eventId": delivery.event_id})
 
     return app

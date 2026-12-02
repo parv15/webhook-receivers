@@ -3,7 +3,7 @@ import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { NextRequest } from 'next/server';
 import { POST as login } from '@/app/api/login/route';
 import { POST as logout } from '@/app/api/logout/route';
-import { GET as receiverRoute } from '@/app/api/receiver/[...path]/route';
+import { GET as receiverRoute, POST as receiverPostRoute } from '@/app/api/receiver/[...path]/route';
 import { GET as healthz } from '@/app/healthz/route';
 import { SESSION_COOKIE, signIn } from '@/lib/session';
 import { closedPortUrl, type FakeReceiver, requestFrom, sendJson, startFakeReceiver, uniqueAddress } from './helpers';
@@ -175,7 +175,7 @@ describe('GET /api/receiver', () => {
     assert.equal(response.status, 401);
   });
 
-  for (const name of ['events', 'messages', 'replies', 'opt-outs', 'stats']) {
+  for (const name of ['events', 'messages', 'replies', 'opt-outs', 'stats', 'attention', 'refused']) {
     test(`allows the ${name} list`, async () => {
       const response = await receiverGetRequest([name]);
       assert.equal(response.status, 200);
@@ -212,6 +212,8 @@ describe('GET /api/receiver', () => {
     ['an empty id', ['messages', '']],
     ['a different parent with an id', ['replies', 'msg-1']],
     ['a name in a different case', ['Stats']],
+    ['a resolve path over GET', ['attention', 'message:msg-1', 'resolve']],
+    ['refused with an id', ['refused', 'x']],
   ];
   for (const [name, path] of blocked) {
     test(`answers 404 not_found for ${name}`, async () => {
@@ -288,6 +290,112 @@ describe('GET /api/receiver', () => {
     fake.handler = (_request, response) => sendJson(response, 401, {});
     const response = await receiverGetRequest(['stats']);
     assert.doesNotMatch(await response.text(), /admin-token-2/);
+  });
+});
+
+function resolvePost(segments: string[], headers: Record<string, string> = {}, cookie: string | null = sessionCookie()) {
+  const url = `http://dashboard.test/api/receiver/${segments.join('/')}`;
+  const request = new NextRequest(url, { method: 'POST', headers: { host: 'dashboard.test', ...(cookie ? { cookie } : {}), ...headers } });
+  return receiverPostRoute(request, { params: Promise.resolve({ path: segments }) });
+}
+
+describe('POST /api/receiver', () => {
+  const resolved = { id: 'message:msg-1', resolvedAt: '2026-01-15T17:30:05.000Z' };
+  beforeEach(() => {
+    fake.handler = (_request, response) => sendJson(response, 200, resolved);
+  });
+
+  test('answers 401 session_required without a cookie', async () => {
+    const response = await resolvePost(['attention', 'message:msg-1', 'resolve'], {}, null);
+    assert.equal(response.status, 401);
+    assert.equal((await response.json()).code, 'session_required');
+    assert.equal(fake.seen.length, 0);
+  });
+
+  test('forwards a message id with the admin token and returns the receiver body', async () => {
+    const response = await resolvePost(['attention', 'message:msg-1', 'resolve']);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), resolved);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual([fake.seen[0]?.method, fake.seen[0]?.url, fake.seen[0]?.authorization], ['POST', '/api/attention/message%3Amsg-1/resolve', 'Bearer admin-token-2']);
+  });
+
+  test('accepts a reply id and an id the browser already encoded', async () => {
+    assert.equal((await resolvePost(['attention', 'reply:6ba7b810-9dad', 'resolve'])).status, 200);
+    assert.equal((await resolvePost(['attention', 'reply%3A6ba7b810', 'resolve'])).status, 200);
+    assert.deepEqual(fake.seen.map((seen) => seen.url), ['/api/attention/reply%3A6ba7b810-9dad/resolve', '/api/attention/reply%3A6ba7b810/resolve']);
+  });
+
+  test('accepts an id of exactly 100 characters and rejects 101', async () => {
+    assert.equal((await resolvePost(['attention', `message:${'a'.repeat(92)}`, 'resolve'])).status, 200);
+    assert.equal((await resolvePost(['attention', `message:${'a'.repeat(93)}`, 'resolve'])).status, 404);
+  });
+
+  const blocked: [string, string[]][] = [
+    ['an id without a prefix', ['attention', 'msg-1', 'resolve']],
+    ['an unknown prefix', ['attention', 'opt_out:msg-1', 'resolve']],
+    ['an empty id after the prefix', ['attention', 'message:', 'resolve']],
+    ['an id with a slash', ['attention', 'message:a%2Fb', 'resolve']],
+    ['an id with a dot', ['attention', 'message:a.b', 'resolve']],
+    ['an id with a space', ['attention', 'message:a b', 'resolve']],
+    ['a broken percent escape', ['attention', 'message:%E0%A4%A', 'resolve']],
+    ['a different last segment', ['attention', 'message:msg-1', 'delete']],
+    ['no last segment', ['attention', 'message:msg-1']],
+    ['an extra segment', ['attention', 'message:msg-1', 'resolve', 'x']],
+    ['another family', ['messages', 'message:msg-1', 'resolve']],
+    ['a list name', ['stats']],
+    ['the attention list itself', ['attention']],
+  ];
+  for (const [name, path] of blocked) {
+    test(`answers 404 not_found for ${name}`, async () => {
+      const response = await resolvePost(path);
+      assert.equal(response.status, 404);
+      assert.equal((await response.json()).code, 'not_found');
+      assert.equal(fake.seen.length, 0);
+    });
+  }
+
+  test('allows a request without an Origin header', async () => {
+    assert.equal((await resolvePost(['attention', 'message:msg-1', 'resolve'])).status, 200);
+  });
+
+  test('allows an Origin that matches the host', async () => {
+    assert.equal((await resolvePost(['attention', 'message:msg-1', 'resolve'], { origin: 'http://dashboard.test' })).status, 200);
+  });
+
+  for (const origin of ['http://evil.test', 'https://dashboard.test.evil.test', 'null', 'not a url', 'http://dashboard.test:3000']) {
+    test(`answers 403 forbidden_origin for Origin ${origin}`, async () => {
+      const response = await resolvePost(['attention', 'message:msg-1', 'resolve'], { origin });
+      assert.equal(response.status, 403);
+      assert.equal((await response.json()).code, 'forbidden_origin');
+      assert.equal(fake.seen.length, 0);
+    });
+  }
+
+  test('checks the session before the origin', async () => {
+    const response = await resolvePost(['attention', 'message:msg-1', 'resolve'], { origin: 'http://evil.test' }, null);
+    assert.equal(response.status, 401);
+  });
+
+  test('passes a receiver 404 through as not_found', async () => {
+    fake.handler = (_request, response) => sendJson(response, 404, { error: 'missing', code: 'not_found' });
+    const response = await resolvePost(['attention', 'message:msg-9', 'resolve']);
+    assert.equal(response.status, 404);
+    assert.equal((await response.json()).code, 'not_found');
+  });
+
+  test('maps a receiver 500 to a 502 receiver_error', async () => {
+    fake.handler = (_request, response) => sendJson(response, 500, {});
+    const response = await resolvePost(['attention', 'message:msg-1', 'resolve']);
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).code, 'receiver_error');
+  });
+
+  test('maps an unreachable receiver to a 502 receiver_unreachable', async () => {
+    process.env.RECEIVER_URL = await closedPortUrl();
+    const response = await resolvePost(['attention', 'message:msg-1', 'resolve']);
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).code, 'receiver_unreachable');
   });
 });
 

@@ -43,6 +43,24 @@ CREATE TABLE IF NOT EXISTS opt_outs (
   source TEXT,
   event_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL,
+  message_id TEXT,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TEXT NOT NULL,
+  sent_at TEXT,
+  failed_at TEXT,
+  last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS outbox_due ON outbox (sent_at, failed_at, next_attempt_at);
+CREATE TABLE IF NOT EXISTS resolved (
+  item_id TEXT PRIMARY KEY,
+  resolved_at TEXT NOT NULL
+);
 """
 
 
@@ -65,7 +83,7 @@ def init_db(path: str) -> None:
 
 def format_time(moment: datetime) -> str:
     utc = moment.astimezone(UTC)
-    return utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"
+    return f"{utc.year:04d}" + utc.strftime("-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"
 
 
 def now_iso() -> str:

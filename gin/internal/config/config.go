@@ -2,7 +2,9 @@ package config
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -16,6 +18,11 @@ type Config struct {
 	DatabasePath  string
 	RetentionDays int
 	Port          string
+
+	AlertURL       string
+	AlertAttempts  int
+	AlertBackoffMS int
+	AlertTimeoutMS int
 }
 
 func Load() (Config, error) {
@@ -30,6 +37,22 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	alertURL, err := alertWebhookURL()
+	if err != nil {
+		return Config{}, err
+	}
+	attempts, err := wholeNumber("ALERT_RETRY_ATTEMPTS", 5, 1, 20)
+	if err != nil {
+		return Config{}, err
+	}
+	backoff, err := wholeNumber("ALERT_BACKOFF_MS", 5000, 0, 3600000)
+	if err != nil {
+		return Config{}, err
+	}
+	timeout, err := wholeNumber("ALERT_TIMEOUT_MS", 10000, 100, 60000)
+	if err != nil {
+		return Config{}, err
+	}
 	return Config{
 		WebhookSecret: os.Getenv("SENT_DM_WEBHOOK_SECRET"),
 		APIKey:        os.Getenv("SENT_DM_API_KEY"),
@@ -37,6 +60,11 @@ func Load() (Config, error) {
 		DatabasePath:  orDefault(os.Getenv("DATABASE_PATH"), "./data/events.db"),
 		RetentionDays: days,
 		Port:          strconv.Itoa(port),
+
+		AlertURL:       alertURL,
+		AlertAttempts:  attempts,
+		AlertBackoffMS: backoff,
+		AlertTimeoutMS: timeout,
 	}, nil
 }
 
@@ -58,6 +86,30 @@ func wholeNumber(name string, fallback, low, high int) (int, error) {
 		return n, nil
 	}
 	return 0, fmt.Errorf("%s must be a whole number from %d to %d.", name, low, high)
+}
+
+// alertWebhookURL returns the trimmed address, or "" when alerts are off.
+// The error text never contains the address itself.
+func alertWebhookURL() (string, error) {
+	text := strings.TrimSpace(os.Getenv("ALERT_WEBHOOK_URL"))
+	if text == "" {
+		return "", nil
+	}
+	bad := errors.New("ALERT_WEBHOOK_URL must be an https:// address, or an http:// address on localhost.")
+	u, err := url.Parse(text)
+	if err != nil || u.Hostname() == "" {
+		return "", bad
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if host := strings.ToLower(u.Hostname()); host != "localhost" && host != "127.0.0.1" && host != "::1" {
+			return "", bad
+		}
+	default:
+		return "", bad
+	}
+	return text, nil
 }
 
 func LoadDotEnv(path string) error {

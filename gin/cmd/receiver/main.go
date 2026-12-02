@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 	"github.com/parv15/webhook-receivers/gin/internal/config"
 	"github.com/parv15/webhook-receivers/gin/internal/db"
 	"github.com/parv15/webhook-receivers/gin/internal/handlers"
+	"github.com/parv15/webhook-receivers/gin/internal/outbox"
+	"github.com/parv15/webhook-receivers/gin/internal/refused"
 	"github.com/parv15/webhook-receivers/gin/internal/retention"
 )
 
@@ -49,6 +52,16 @@ func main() {
 	}
 	go retention.Run(ctx, database, cfg.RetentionDays)
 
+	// The database must stay open until the worker has stopped.
+	var worker sync.WaitGroup
+	if cfg.AlertURL != "" {
+		alerts := &outbox.Worker{
+			DB: database, URL: cfg.AlertURL,
+			Attempts: cfg.AlertAttempts, BackoffMS: cfg.AlertBackoffMS, TimeoutMS: cfg.AlertTimeoutMS,
+		}
+		worker.Go(func() { alerts.Run(ctx) })
+	}
+
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           newEngine(cfg, database),
@@ -74,6 +87,7 @@ func main() {
 		exitWith(err.Error())
 	}
 	<-drained
+	worker.Wait()
 }
 
 func newEngine(cfg config.Config, database *sql.DB) *gin.Engine {
@@ -91,8 +105,11 @@ func newEngine(cfg config.Config, database *sql.DB) *gin.Engine {
 	engine.Match(reads, "/", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"service": "webhook-receiver", "stack": "gin"})
 	})
-	webhook := &handlers.Webhook{DB: database, Secret: cfg.WebhookSecret}
+	refusals := refused.New()
+	alertsOn := cfg.AlertURL != ""
+	webhook := &handlers.Webhook{DB: database, Secret: cfg.WebhookSecret, Alerts: alertsOn, Refused: refusals}
 	engine.POST("/webhooks/sent", webhook.Receive)
-	(&admin.API{DB: database, Token: cfg.AdminToken}).Register(engine.Group("/api"))
+	api := &admin.API{DB: database, Token: cfg.AdminToken, AlertsEnabled: alertsOn, Refused: refusals}
+	api.Register(engine.Group("/api"))
 	return engine
 }

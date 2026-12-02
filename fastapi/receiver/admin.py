@@ -9,8 +9,9 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
+from . import refused
 from .config import Config
-from .db import connect
+from .db import connect, now_iso
 
 router = APIRouter(prefix="/api")
 
@@ -219,3 +220,136 @@ def count_all(path: str) -> dict[str, Any]:
 @router.api_route("/stats", methods=["GET", "HEAD"], dependencies=[Depends(require_admin)])
 async def stats(request: Request) -> dict[str, Any]:
     return await run_in_threadpool(count_all, request.app.state.config.database_path)
+
+
+OPEN_MESSAGES = (
+    "FROM messages m WHERE m.status IN ('FAILED', 'BLOCKED', 'FILTERED') AND NOT EXISTS"
+    " (SELECT 1 FROM resolved r WHERE r.item_id = 'message:' || m.message_id AND r.resolved_at >= m.updated_at)"
+)
+OPEN_REPLIES = (
+    "FROM replies p WHERE p.compliance_keyword = 0 AND NOT EXISTS"
+    " (SELECT 1 FROM resolved r WHERE r.item_id = 'reply:' || p.message_id)"
+)
+CANDIDATES = {
+    "message": "SELECT 1 FROM messages WHERE message_id = ? AND status IN ('FAILED', 'BLOCKED', 'FILTERED')",
+    "reply": "SELECT 1 FROM replies WHERE message_id = ? AND compliance_keyword = 0",
+}
+
+
+def newest_phone(con: sqlite3.Connection, message_id: str) -> str | None:
+    for row in con.execute("SELECT body FROM events WHERE message_id = ? ORDER BY seq DESC", (message_id,)):
+        try:
+            payload = json.loads(row["body"]).get("payload")
+        except (ValueError, AttributeError):
+            continue
+        phone = payload.get("outbound_number") if isinstance(payload, dict) else None
+        if isinstance(phone, str):
+            return phone
+    return None
+
+
+def message_item(row: sqlite3.Row, phone: str | None) -> dict[str, Any]:
+    return {
+        "id": f"message:{row['message_id']}",
+        "kind": "message",
+        "messageId": row["message_id"],
+        "status": row["status"],
+        "channel": row["channel"],
+        "reasonCode": row["reason_code"],
+        "reason": row["reason"],
+        "phone": phone,
+        "text": None,
+        "at": row["updated_at"],
+    }
+
+
+def reply_item(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": f"reply:{row['message_id']}",
+        "kind": "reply",
+        "messageId": row["message_id"],
+        "status": None,
+        "channel": row["channel"],
+        "reasonCode": None,
+        "reason": None,
+        "phone": row["from_number"],
+        "text": row["text"],
+        "at": row["received_at"],
+    }
+
+
+def read_attention(path: str, limit: int, enabled: bool) -> dict[str, Any]:
+    con = connect(path)
+    try:
+        con.execute("BEGIN")
+        messages = con.execute(
+            f"SELECT m.* {OPEN_MESSAGES} ORDER BY m.updated_at DESC, m.message_id LIMIT ?", (limit,)
+        ).fetchall()
+        replies = con.execute(
+            f"SELECT p.* {OPEN_REPLIES} ORDER BY p.received_at DESC, p.message_id LIMIT ?", (limit,)
+        ).fetchall()
+        items = [message_item(row, newest_phone(con, row["message_id"])) for row in messages]
+        items += [reply_item(row) for row in replies]
+        items.sort(key=lambda item: item["id"])
+        items.sort(key=lambda item: item["at"], reverse=True)
+        total = con.execute(f"SELECT COUNT(*) {OPEN_MESSAGES}").fetchone()[0]
+        total += con.execute(f"SELECT COUNT(*) {OPEN_REPLIES}").fetchone()[0]
+        pending, sent, failed = con.execute(
+            "SELECT COALESCE(SUM(sent_at IS NULL AND failed_at IS NULL), 0), COALESCE(SUM(sent_at IS NOT NULL), 0),"
+            " COALESCE(SUM(failed_at IS NOT NULL), 0) FROM outbox"
+        ).fetchone()
+        last = con.execute(
+            "SELECT last_error FROM outbox WHERE last_error IS NOT NULL AND sent_at IS NULL ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        outbox = {
+            "enabled": enabled,
+            "pending": pending,
+            "sent": sent,
+            "failed": failed,
+            "lastError": last[0] if last else None,
+        }
+        return {"items": items[:limit], "total": total, "outbox": outbox}
+    finally:
+        con.close()
+
+
+def resolve_item(path: str, item_id: str) -> str | None:
+    kind, _, key = item_id.partition(":")
+    if kind not in CANDIDATES:
+        return None
+    con = connect(path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        if con.execute(CANDIDATES[kind], (key,)).fetchone() is None:
+            return None
+        resolved_at = now_iso()
+        con.execute(
+            "INSERT INTO resolved (item_id, resolved_at) VALUES (?, ?)"
+            " ON CONFLICT(item_id) DO UPDATE SET resolved_at = excluded.resolved_at",
+            (item_id, resolved_at),
+        )
+        con.execute("COMMIT")
+        return resolved_at
+    finally:
+        con.close()
+
+
+@router.api_route("/attention", methods=["GET", "HEAD"], dependencies=[Depends(require_admin)])
+async def attention(request: Request) -> dict[str, Any]:
+    config: Config = request.app.state.config
+    return await run_in_threadpool(
+        read_attention, config.database_path, limit_of(request), bool(config.alert_webhook_url)
+    )
+
+
+@router.api_route("/attention/{item_id}/resolve", methods=["POST"], dependencies=[Depends(require_admin)])
+async def resolve_attention(item_id: str, request: Request) -> dict[str, str]:
+    resolved_at = await run_in_threadpool(resolve_item, request.app.state.config.database_path, item_id)
+    if resolved_at is None:
+        raise HTTPException(404)
+    return {"id": item_id, "resolvedAt": resolved_at}
+
+
+@router.api_route("/refused", methods=["GET", "HEAD"], dependencies=[Depends(require_admin)])
+async def list_refused() -> dict[str, Any]:
+    return {"refused": list(reversed(refused.refused))}

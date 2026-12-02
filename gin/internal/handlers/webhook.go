@@ -9,34 +9,33 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"sort"
+	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/parv15/webhook-receivers/gin/internal/db"
+	"github.com/parv15/webhook-receivers/gin/internal/refused"
 	"github.com/parv15/webhook-receivers/gin/internal/verify"
 )
 
 const (
 	MaxBodyBytes = 1 << 20
 	maxNesting   = 64
+	// maxSkewInput bounds the timestamp header that is turned into skewSeconds.
+	maxSkewInput = 1000000000000
 )
 
 type Webhook struct {
-	DB     *sql.DB
-	Secret string
+	DB      *sql.DB
+	Secret  string
+	Alerts  bool
+	Refused *refused.Buffer
 }
 
 func (w *Webhook) Receive(c *gin.Context) {
-	if w.Secret == "" {
-		Fail(c, http.StatusServiceUnavailable, "secret_not_configured", "SENT_DM_WEBHOOK_SECRET is not set.")
-		return
-	}
-	body, ok := readBody(c)
-	if !ok {
-		return
-	}
-
 	h := c.Request.Header
 	version := 2
 	signedID, dedupeID := h.Get("Webhook-Id"), h.Get("Webhook-Id")
@@ -46,37 +45,62 @@ func (w *Webhook) Receive(c *gin.Context) {
 		signedID, dedupeID = h.Get("X-Webhook-Id"), h.Get("X-Webhook-Event-Id")
 		timestamp, signature = h.Get("X-Webhook-Timestamp"), h.Get("X-Webhook-Signature")
 	}
+
+	// bodyBytes stays nil until the whole body has been read.
+	var bodyBytes *int
+	refuse := func(status int, code, message string) {
+		w.record(c.Request, version, timestamp, bodyBytes, status, code)
+		Fail(c, status, code, message)
+	}
+
+	if w.Secret == "" {
+		refuse(http.StatusServiceUnavailable, "secret_not_configured", "SENT_DM_WEBHOOK_SECRET is not set.")
+		return
+	}
+	body, err := readBody(c)
+	if errors.Is(err, errTooLarge) {
+		refuse(http.StatusRequestEntityTooLarge, "payload_too_large", "The body is larger than 1 MiB.")
+		return
+	}
+	n := len(body)
+	bodyBytes = &n
+	if err != nil {
+		refuse(http.StatusBadRequest, "invalid_payload", "The body could not be read.")
+		return
+	}
+
 	if signedID == "" || dedupeID == "" || timestamp == "" || signature == "" {
-		Fail(c, http.StatusBadRequest, "missing_headers", "Required webhook headers are missing.")
+		refuse(http.StatusBadRequest, "missing_headers", "Required webhook headers are missing.")
 		return
 	}
 
 	valid, inRange := verify.TimestampInWindow(timestamp, time.Now().Unix())
 	if !valid {
-		Fail(c, http.StatusBadRequest, "invalid_timestamp", "The webhook timestamp is not an integer.")
+		refuse(http.StatusBadRequest, "invalid_timestamp", "The webhook timestamp is not an integer.")
 		return
 	}
 	if !inRange {
-		Fail(c, http.StatusUnauthorized, "timestamp_out_of_range", "The webhook timestamp is outside the allowed window.")
+		refuse(http.StatusUnauthorized, "timestamp_out_of_range", "The webhook timestamp is outside the allowed window.")
 		return
 	}
 	if !verify.Signature(w.Secret, signedID, timestamp, body, signature) {
-		Fail(c, http.StatusUnauthorized, "signature_mismatch", "The webhook signature does not match.")
+		refuse(http.StatusUnauthorized, "signature_mismatch", "The webhook signature does not match.")
 		return
 	}
 
 	event, ok := parseEvent(body)
 	if !ok {
-		Fail(c, http.StatusBadRequest, "invalid_payload", "The body must be a JSON object with a string field.")
+		refuse(http.StatusBadRequest, "invalid_payload", "The body must be a JSON object with a string field.")
 		return
 	}
 	event.ID = dedupeID
 	event.ReceivedAt = db.Stamp(time.Now())
 	event.Time = eventTime(event.Timestamp, event.ReceivedAt)
+	event.Alerts = w.Alerts
 
 	ctx := context.WithoutCancel(c.Request.Context())
 	duplicate := false
-	err := db.Immediate(ctx, w.DB, func(tx db.Querier) error {
+	err = db.Immediate(ctx, w.DB, func(tx db.Querier) error {
 		inserted, err := insertEvent(ctx, tx, event, version, string(body))
 		if err != nil {
 			return err
@@ -92,32 +116,70 @@ func (w *Webhook) Receive(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"result": "duplicate", "eventId": dedupeID})
 	case err != nil:
 		log.Printf("webhook %s: %v", dedupeID, err)
-		Fail(c, http.StatusInternalServerError, "processing_failed", "The event could not be processed. Try again later.")
+		refuse(http.StatusInternalServerError, "processing_failed", "The event could not be processed. Try again later.")
 	default:
 		c.JSON(http.StatusOK, gin.H{"result": "processed", "eventId": dedupeID})
 	}
 }
 
-var errDuplicate = errors.New("duplicate event")
+var (
+	errDuplicate = errors.New("duplicate event")
+	errTooLarge  = errors.New("body too large")
+)
 
-func readBody(c *gin.Context) ([]byte, bool) {
-	tooLarge := func() ([]byte, bool) {
-		Fail(c, http.StatusRequestEntityTooLarge, "payload_too_large", "The body is larger than 1 MiB.")
-		return nil, false
+var integer = regexp.MustCompile(`^-?[0-9]+$`)
+
+// record keeps the facts about a refused delivery that help to find the cause.
+// It reads header names and one timestamp, never a signature or a secret.
+func (w *Webhook) record(r *http.Request, version int, timestamp string, bodyBytes *int, status int, code string) {
+	if w.Refused == nil {
+		return
 	}
+	now := time.Now()
+	names := map[string]bool{}
+	for name := range r.Header {
+		lower := strings.ToLower(name)
+		switch {
+		case strings.HasPrefix(lower, "webhook-"), strings.HasPrefix(lower, "x-webhook-"),
+			lower == "content-type", lower == "content-encoding", lower == "content-length":
+			names[lower] = true
+		}
+	}
+	// net/http moves Transfer-Encoding out of the header map.
+	if len(r.TransferEncoding) > 0 {
+		names["transfer-encoding"] = true
+	}
+	headers := make([]string, 0, len(names))
+	for name := range names {
+		headers = append(headers, name)
+	}
+	sort.Strings(headers)
+
+	var skew *int64
+	if integer.MatchString(timestamp) {
+		if sent, err := strconv.ParseInt(timestamp, 10, 64); err == nil && sent >= -maxSkewInput && sent <= maxSkewInput {
+			value := now.Unix() - sent
+			skew = &value
+		}
+	}
+	w.Refused.Add(refused.Entry{
+		At: db.Stamp(now), Code: code, Status: status, Check: refused.Check(code), Version: version,
+		Headers: headers, BodyBytes: bodyBytes, SkewSeconds: skew,
+	})
+}
+
+// readBody returns errTooLarge when the body is over the limit. Any other error
+// comes with the bytes read so far.
+func readBody(c *gin.Context) ([]byte, error) {
 	if c.Request.ContentLength > MaxBodyBytes {
-		return tooLarge()
+		return nil, errTooLarge
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, MaxBodyBytes))
-	if err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			return tooLarge()
-		}
-		Fail(c, http.StatusBadRequest, "invalid_payload", "The body could not be read.")
-		return nil, false
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		return nil, errTooLarge
 	}
-	return body, true
+	return body, err
 }
 
 func nesting(value any) int {

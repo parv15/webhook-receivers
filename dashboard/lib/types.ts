@@ -59,6 +59,44 @@ export interface Stats {
   byField: Record<string, number>;
 }
 
+export interface AttentionItem {
+  id: string;
+  kind: 'message' | 'reply';
+  messageId: string | null;
+  status: string | null;
+  channel: string | null;
+  reasonCode: string | null;
+  reason: string | null;
+  phone: string | null;
+  text: string | null;
+  at: string;
+}
+
+export interface OutboxStatus {
+  enabled: boolean;
+  pending: number;
+  sent: number;
+  failed: number;
+  lastError: string | null;
+}
+
+export interface Attention {
+  items: AttentionItem[];
+  total: number;
+  outbox: OutboxStatus;
+}
+
+export interface RefusedEntry {
+  at: string;
+  code: string;
+  status: number;
+  check: string;
+  version: number;
+  headers: string[];
+  bodyBytes: number | null;
+  skewSeconds: number | null;
+}
+
 export interface Problem {
   code: string;
   message: string;
@@ -78,3 +116,4 @@ export interface ReceiverStatus {
 export const EVENT_FIELDS = ['message', 'templates', 'channel', 'contact', 'link', 'call'];
 export const MESSAGE_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
 export const LIST_LIMIT = 100;
+export const ATTENTION_ID_PATTERN = /^(?=.{1,100}$)(?:message|reply):[A-Za-z0-9:-]+$/;

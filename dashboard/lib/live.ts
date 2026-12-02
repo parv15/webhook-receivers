@@ -8,9 +8,9 @@ const PAGE_SIZE = 50;
 
 export type Fetched<T> = { ok: true; data: T } | { ok: false; problem: Problem };
 
-export async function fetchReceiver<T>(path: string): Promise<Fetched<T>> {
+export async function fetchReceiver<T>(path: string, method: 'GET' | 'POST' = 'GET'): Promise<Fetched<T>> {
   try {
-    const response = await fetch(`/api/receiver/${path}`, { cache: 'no-store' });
+    const response = await fetch(`/api/receiver/${path}`, { method, cache: 'no-store' });
     const body: unknown = await response.json().catch(() => null);
     const record = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : null;
     if (response.ok && record) return { ok: true, data: record as T };

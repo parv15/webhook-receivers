@@ -31,12 +31,16 @@ For production use `npm run build` and `npm start`, or build the `Dockerfile`.
 | `DATABASE_PATH` | `./data/events.db` | SQLite file. |
 | `RETENTION_DAYS` | `30` | Events older than this are deleted. `0` keeps everything. |
 | `PORT` | `3000` | HTTP port. |
+| `ALERT_WEBHOOK_URL` | empty | Slack compatible incoming webhook that receives alerts. Empty switches alerts off. It must be `https://`, or `http://` on localhost. |
+| `ALERT_RETRY_ATTEMPTS` | `5` | Tries per alert before it is given up. Whole number from 1 to 20. |
+| `ALERT_BACKOFF_MS` | `5000` | Wait after the first failed try. It doubles on each further try, up to one hour. Whole number from 0 to 3600000. |
+| `ALERT_TIMEOUT_MS` | `10000` | Time limit for one alert request. Whole number from 100 to 60000. |
 
 Values already set in the process environment win over `.env`.
 
 ## Where to add your own logic
 
-Edit `handleDelivery` in `src/handlers.ts`. It runs inside the transaction that stores the event. If it throws, the event is not stored, the receiver answers 500 and Sent retries later.
+Edit `handleDelivery` in `src/handlers.ts`. It runs inside the transaction that stores the event. If it throws, the event is not stored, the receiver answers 500 and Sent retries later. The alert outbox row is written as its last step.
 
 ## Layout
 
@@ -44,7 +48,9 @@ Edit `handleDelivery` in `src/handlers.ts`. It runs inside the transaction that 
 - `src/app.ts` holds the routes and the webhook checks.
 - `src/verify.ts` checks signatures.
 - `src/handlers.ts` holds the message, reply and opt out logic.
-- `src/admin.ts` serves `/api/*`.
+- `src/admin.ts` serves `/api/*`, including the attention list and the refused deliveries.
+- `src/outbox.ts` builds alert texts and runs the background worker that posts them.
+- `src/refused.ts` keeps the last 50 refused webhook deliveries in memory.
 - `src/db.ts` opens SQLite and creates the tables.
 - `src/retention.ts` deletes old events.
 - `src/cli.ts` implements `register` and `test`.

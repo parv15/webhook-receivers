@@ -126,20 +126,27 @@ def launch(stack: str, workdir: Path, db: Path | None = None, *, cwd: Path | Non
 
 
 def start_server(stack: str, workdir: Path, db: Path | None = None, *, cwd: Path | None = None, module: bool = False, **env: str | None) -> Server:
-    proc, port, db, log, cwd = launch(stack, workdir, db, cwd=cwd, module=module, **env)
-    url = f"http://127.0.0.1:{port}"
-    client = httpx.Client(base_url=url, timeout=15)
-    deadline = time.time() + 60
-    while time.time() < deadline:
-        if proc.poll() is not None:
-            raise RuntimeError(f"{stack} exited with code {proc.returncode}:\n{log.read_text(errors='replace')}")
-        try:
-            if client.get("/healthz").status_code == 200:
-                return Server(stack, url, db, proc, log, cwd, client)
-        except httpx.TransportError:
-            time.sleep(0.2)
-    proc.kill()
-    raise RuntimeError(f"{stack} did not start")
+    for attempt in range(3):
+        proc, port, db, log, cwd = launch(stack, workdir, db, cwd=cwd, module=module, **env)
+        url = f"http://127.0.0.1:{port}"
+        client = httpx.Client(base_url=url, timeout=15)
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                break
+            try:
+                if client.get("/healthz").status_code == 200:
+                    return Server(stack, url, db, proc, log, cwd, client)
+            except httpx.TransportError:
+                time.sleep(0.2)
+        else:
+            proc.kill()
+            raise RuntimeError(f"{stack} did not start")
+        client.close()
+        output = log.read_text(errors="replace")
+        if "already in use" not in output or attempt == 2:
+            raise RuntimeError(f"{stack} exited with code {proc.returncode}:\n{output}")
+    raise AssertionError("unreachable")
 
 
 def run_until_exit(stack: str, workdir: Path, *, module: bool = False, timeout: float = 30, **env: str | None) -> tuple[int, str]:
