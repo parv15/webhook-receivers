@@ -21,12 +21,13 @@ type API struct {
 
 func (a *API) Register(group *gin.RouterGroup) {
 	group.Use(a.authorize)
-	group.GET("/events", a.events)
-	group.GET("/messages", a.messages)
-	group.GET("/messages/:id", a.message)
-	group.GET("/replies", a.replies)
-	group.GET("/opt-outs", a.optOuts)
-	group.GET("/stats", a.stats)
+	reads := []string{http.MethodGet, http.MethodHead}
+	group.Match(reads, "/events", a.events)
+	group.Match(reads, "/messages", a.messages)
+	group.Match(reads, "/messages/:id", a.message)
+	group.Match(reads, "/replies", a.replies)
+	group.Match(reads, "/opt-outs", a.optOuts)
+	group.Match(reads, "/stats", a.stats)
 }
 
 func (a *API) authorize(c *gin.Context) {
@@ -34,9 +35,16 @@ func (a *API) authorize(c *gin.Context) {
 		handlers.Fail(c, http.StatusForbidden, "admin_disabled", "The admin API is disabled because ADMIN_TOKEN is not set.")
 		return
 	}
-	got := sha256.Sum256([]byte(strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")))
+	const scheme = "Bearer "
+	header := c.GetHeader("Authorization")
+	hasScheme := len(header) >= len(scheme) && strings.EqualFold(header[:len(scheme)], scheme)
+	token := ""
+	if hasScheme {
+		token = header[len(scheme):]
+	}
+	got := sha256.Sum256([]byte(token))
 	want := sha256.Sum256([]byte(a.Token))
-	if !strings.HasPrefix(c.GetHeader("Authorization"), "Bearer ") || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+	if !hasScheme || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
 		handlers.Fail(c, http.StatusUnauthorized, "unauthorized", "A valid bearer token is required.")
 	}
 }
@@ -50,17 +58,43 @@ func internalError(c *gin.Context, err error) {
 	handlers.Fail(c, http.StatusInternalServerError, "internal_error", "The request could not be completed.")
 }
 
+// param returns the only value of a query parameter and answers 400 itself when it is repeated.
+func param(c *gin.Context, name string) (value string, present, ok bool) {
+	values := c.QueryArray(name)
+	switch len(values) {
+	case 0:
+		return "", false, true
+	case 1:
+		return values[0], true, true
+	}
+	invalidQuery(c)
+	return "", false, false
+}
+
+func wholeNumber(raw string) (int64, bool) {
+	for _, r := range raw {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	return n, err == nil
+}
+
 func limitOf(c *gin.Context) (int, bool) {
-	raw, present := c.GetQuery("limit")
+	raw, present, ok := param(c, "limit")
+	if !ok {
+		return 0, false
+	}
 	if !present {
 		return 50, true
 	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < 1 || n > 200 {
+	n, valid := wholeNumber(raw)
+	if !valid || n < 1 || n > 200 {
 		invalidQuery(c)
 		return 0, false
 	}
-	return n, true
+	return int(n), true
 }
 
 type event struct {
@@ -109,22 +143,28 @@ func (a *API) events(c *gin.Context) {
 	}
 	query := "SELECT " + eventColumns + " FROM events WHERE 1 = 1"
 	args := []any{}
-	if raw, present := c.GetQuery("before"); present {
-		before, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil {
+	raw, present, ok := param(c, "before")
+	if !ok {
+		return
+	}
+	if present {
+		before, valid := wholeNumber(raw)
+		if !valid {
 			invalidQuery(c)
 			return
 		}
 		query += " AND seq < ?"
 		args = append(args, before)
 	}
-	if field := c.Query("field"); field != "" {
-		query += " AND field = ?"
-		args = append(args, field)
-	}
-	if id := c.Query("messageId"); id != "" {
-		query += " AND message_id = ?"
-		args = append(args, id)
+	for _, filter := range [][2]string{{"field", "field"}, {"messageId", "message_id"}} {
+		value, present, ok := param(c, filter[0])
+		if !ok {
+			return
+		}
+		if present && value != "" {
+			query += " AND " + filter[1] + " = ?"
+			args = append(args, value)
+		}
 	}
 	rows, err := a.DB.QueryContext(c.Request.Context(), query+" ORDER BY seq DESC LIMIT ?", append(args, limit)...)
 	if err != nil {
@@ -286,7 +326,7 @@ func (a *API) optOuts(c *gin.Context) {
 func (a *API) stats(c *gin.Context) {
 	ctx := c.Request.Context()
 	counts := map[string]int{}
-	for key, table := range map[string]string{"events": "events", "messages": "messages", "replies": "replies", "optOuts": "opt_outs"} {
+	for key, table := range map[string]string{"messages": "messages", "replies": "replies", "optOuts": "opt_outs"} {
 		var n int
 		if err := a.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&n); err != nil {
 			internalError(c, err)
@@ -301,6 +341,7 @@ func (a *API) stats(c *gin.Context) {
 	}
 	defer rows.Close()
 	byField := map[string]int{}
+	events := 0
 	for rows.Next() {
 		var field string
 		var n int
@@ -309,13 +350,14 @@ func (a *API) stats(c *gin.Context) {
 			return
 		}
 		byField[field] = n
+		events += n
 	}
 	if err := rows.Err(); err != nil {
 		internalError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"events": counts["events"], "messages": counts["messages"], "replies": counts["replies"],
+		"events": events, "messages": counts["messages"], "replies": counts["replies"],
 		"optOuts": counts["optOuts"], "byField": byField,
 	})
 }

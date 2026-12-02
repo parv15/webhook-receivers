@@ -82,7 +82,31 @@ jobs:
           cache-dependency-path: dashboard/package-lock.json
       - run: npm ci
       - run: npm run check
+      - run: npm test
       - run: npm run build
         env:
           DASHBOARD_PASSWORD: ci-build-only-password
       - run: npm audit --audit-level=high
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: express/package-lock.json
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache-dependency-path: gin/go.sum
+      - run: npm ci
+        working-directory: express
+      - run: python -m venv .venv && .venv/bin/pip install -e ".[dev]"
+        working-directory: fastapi
+      - run: python -m pip install -r tests/requirements.txt
+      - run: python -m pytest tests -q -p no:cacheprovider

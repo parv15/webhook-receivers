@@ -12,6 +12,7 @@ type Event struct {
 	ID         string
 	Field      string
 	Name       string
+	Named      bool
 	Timestamp  string
 	Time       string
 	ReceivedAt string

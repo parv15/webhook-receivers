@@ -16,7 +16,7 @@ export function RepliesList({ initial }: { initial: Initial<{ replies: Reply[] }
   return (
     <section className="band pad">
       <div className="section-title">
-        <h2>{replies ? countLabel(replies.length, 'reply', LIST_LIMIT) : 'Replies'}</h2>
+        <h2>{replies ? countLabel(replies.length, 'reply', LIST_LIMIT, 'replies') : 'Replies'}</h2>
         <LiveToggle paused={paused} onToggle={() => setPaused((value) => !value)} />
       </div>
       {problem && <Problem problem={problem} />}

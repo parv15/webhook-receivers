@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -21,25 +22,42 @@ func Load() (Config, error) {
 	if err := LoadDotEnv(".env"); err != nil {
 		return Config{}, err
 	}
-	days, err := strconv.Atoi(get("RETENTION_DAYS", "30"))
-	if err != nil || days < 0 {
-		return Config{}, fmt.Errorf("RETENTION_DAYS must be a whole number of days, 0 or more")
+	days, err := wholeNumber("RETENTION_DAYS", 30, 0, 36500)
+	if err != nil {
+		return Config{}, err
+	}
+	port, err := wholeNumber("PORT", 8080, 1, 65535)
+	if err != nil {
+		return Config{}, err
 	}
 	return Config{
-		WebhookSecret: get("SENT_DM_WEBHOOK_SECRET", ""),
-		APIKey:        get("SENT_DM_API_KEY", ""),
-		AdminToken:    get("ADMIN_TOKEN", ""),
-		DatabasePath:  get("DATABASE_PATH", "./data/events.db"),
+		WebhookSecret: os.Getenv("SENT_DM_WEBHOOK_SECRET"),
+		APIKey:        os.Getenv("SENT_DM_API_KEY"),
+		AdminToken:    os.Getenv("ADMIN_TOKEN"),
+		DatabasePath:  orDefault(os.Getenv("DATABASE_PATH"), "./data/events.db"),
 		RetentionDays: days,
-		Port:          get("PORT", "8080"),
+		Port:          strconv.Itoa(port),
 	}, nil
 }
 
-func get(key, fallback string) string {
-	if value, ok := os.LookupEnv(key); ok {
-		return value
+func orDefault(value, fallback string) string {
+	if value == "" {
+		return fallback
 	}
-	return fallback
+	return value
+}
+
+var digits = regexp.MustCompile(`^[0-9]{1,9}$`)
+
+func wholeNumber(name string, fallback, low, high int) (int, error) {
+	text := strings.TrimSpace(os.Getenv(name))
+	if text == "" {
+		return fallback, nil
+	}
+	if n, _ := strconv.Atoi(text); digits.MatchString(text) && n >= low && n <= high {
+		return n, nil
+	}
+	return 0, fmt.Errorf("%s must be a whole number from %d to %d.", name, low, high)
 }
 
 func LoadDotEnv(path string) error {
@@ -67,22 +85,21 @@ func LoadDotEnv(path string) error {
 }
 
 func parseLine(line string) (string, string, bool) {
-	line = strings.TrimSpace(line)
+	line = strings.TrimPrefix(strings.TrimSpace(line), "export ")
 	if line == "" || strings.HasPrefix(line, "#") {
 		return "", "", false
 	}
-	line = strings.TrimSpace(strings.TrimPrefix(line, "export "))
 	key, value, found := strings.Cut(line, "=")
 	key = strings.TrimSpace(key)
 	if !found || key == "" {
 		return "", "", false
 	}
 	value = strings.TrimSpace(value)
-	if n := len(value); n >= 2 && (value[0] == '"' || value[0] == '\'') && value[n-1] == value[0] {
-		return key, value[1 : n-1], true
+	if value != "" && strings.ContainsRune("'\"`", rune(value[0])) {
+		if end := strings.IndexByte(value[1:], value[0]); end >= 0 {
+			return key, value[1 : 1+end], true
+		}
 	}
-	if i := strings.Index(value, " #"); i >= 0 {
-		value = strings.TrimSpace(value[:i])
-	}
-	return key, value, true
+	value, _, _ = strings.Cut(value, "#")
+	return key, strings.TrimSpace(value), true
 }

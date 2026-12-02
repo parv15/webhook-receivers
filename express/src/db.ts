@@ -64,3 +64,22 @@ export function inTransaction<T>(db: DatabaseSync, work: () => T): T {
     throw error;
   }
 }
+
+const RFC3339 =
+  /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/;
+
+export function normalizeTime(value: unknown, fallback: string): string {
+  if (typeof value !== 'string' || !RFC3339.test(value)) return fallback;
+  const day = Number(value.slice(8, 10));
+  if (
+    new Date(
+      Date.UTC(Number(value.slice(0, 4)), Number(value.slice(5, 7)) - 1, day),
+    ).getUTCDate() !== day
+  ) {
+    return fallback;
+  }
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return fallback;
+  const iso = new Date(ms).toISOString();
+  return /^(?!0000)\d{4}-/.test(iso) ? iso : fallback;
+}

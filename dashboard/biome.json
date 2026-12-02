@@ -6,6 +6,7 @@
 			"app/**/*.tsx",
 			"components/**",
 			"lib/**",
+			"tests/**/*.ts",
 			"next.config.ts"
 		]
 	},

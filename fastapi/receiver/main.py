@@ -2,6 +2,8 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
+import sqlite3
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
@@ -13,7 +15,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from . import admin
-from .config import MAX_BODY_BYTES, load_config
+from .config import MAX_BODY_BYTES, MAX_NESTING, load_config
 from .db import connect, init_db, now_iso, parse_time
 from .handlers import apply_event
 from .retention import prune, prune_every_hour
@@ -28,6 +30,32 @@ def error_response(status: int, code: str, message: str) -> JSONResponse:
 
 class PayloadTooLarge(Exception):
     pass
+
+
+SURROGATE_ESCAPE = re.compile(
+    r"\\\\|(\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2})|\\u[dD][89a-fA-F][0-9a-fA-F]{2}"
+)
+
+
+def reject_constant(name: str) -> None:
+    raise ValueError(name)
+
+
+def nesting(value: Any) -> int:
+    if isinstance(value, dict):
+        children: Any = value.values()
+    elif isinstance(value, list):
+        children = value
+    else:
+        return 0
+    return 1 + max(map(nesting, children), default=0)
+
+
+def parse_envelope(text: str) -> Any:
+    # sqlite3 cannot bind a lone surrogate, which a truncated emoji in an SMS can produce as a JSON escape.
+    # Node and Go turn it into U+FFFD, so do the same.
+    safe = SURROGATE_ESCAPE.sub(lambda m: m.group(0) if m.group(1) or m.group(0) == "\\\\" else "\\ufffd", text)
+    return json.loads(safe, parse_constant=reject_constant)
 
 
 async def read_limited_body(request: Request) -> bytes:
@@ -45,7 +73,7 @@ async def read_limited_body(request: Request) -> bytes:
 
 
 def store_delivery(
-    path: str, event_id: str, version: int, body: bytes, envelope: dict[str, Any], payload: dict[str, Any]
+    path: str, event_id: str, version: int, body: str, envelope: dict[str, Any], payload: dict[str, Any]
 ) -> str:
     received_at = now_iso()
     event = envelope.get("event")
@@ -67,7 +95,7 @@ def store_delivery(
                     event_at,
                     received_at,
                     version,
-                    body.decode("utf-8"),
+                    body,
                 ),
             )
             if cursor.rowcount == 0:
@@ -93,8 +121,11 @@ def create_app() -> FastAPI:
         )
     if not config.admin_token:
         logger.warning("ADMIN_TOKEN is not set. The admin API and the dashboard stay switched off.")
-    init_db(config.database_path)
-    prune(config.database_path, config.retention_days)
+    try:
+        init_db(config.database_path)
+        prune(config.database_path, config.retention_days)
+    except (OSError, sqlite3.Error) as exc:
+        raise SystemExit(f"Cannot open the database at {config.database_path}: {exc}") from None
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -105,7 +136,7 @@ def create_app() -> FastAPI:
         if task:
             task.cancel()
 
-    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
     app.state.config = config
     app.include_router(admin.router)
 
@@ -140,11 +171,11 @@ def create_app() -> FastAPI:
     async def unhandled(_: Request, __: Exception) -> JSONResponse:
         return error_response(500, "internal_error", "The server hit an unexpected error.")
 
-    @app.get("/healthz")
+    @app.api_route("/healthz", methods=["GET", "HEAD"])
     async def healthz() -> dict[str, bool]:
         return {"ok": True}
 
-    @app.get("/")
+    @app.api_route("/", methods=["GET", "HEAD"])
     async def root() -> dict[str, str]:
         return {"service": "webhook-receiver", "stack": "fastapi"}
 
@@ -163,9 +194,13 @@ def create_app() -> FastAPI:
             return error_response(exc.status, exc.code, exc.message)
         if not signature_matches(config.webhook_secret, delivery, body):
             return error_response(401, "signature_mismatch", "The signature does not match.")
+        text = ""
         try:
-            envelope = json.loads(body)
-        except ValueError:
+            text = body.decode("utf-8")
+            envelope = parse_envelope(text)
+            if nesting(envelope) > MAX_NESTING:
+                envelope = None
+        except (ValueError, RecursionError):
             envelope = None
         payload = envelope.get("payload", {}) if isinstance(envelope, dict) else None
         if (
@@ -176,7 +211,7 @@ def create_app() -> FastAPI:
             return error_response(400, "invalid_payload", "The body must be a JSON object with a string field.")
         try:
             result = await run_in_threadpool(
-                store_delivery, config.database_path, delivery.event_id, delivery.version, body, envelope, payload
+                store_delivery, config.database_path, delivery.event_id, delivery.version, text, envelope, payload
             )
         except Exception:
             return error_response(500, "processing_failed", "The event could not be processed. Retry later.")

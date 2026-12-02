@@ -68,7 +68,7 @@ export function summarize(event: ReceiverEvent): string {
 
 export const eventLabel = (event: ReceiverEvent) => event.event ?? `${event.field} event`;
 
-export function countLabel(count: number, noun: string, limit: number): string {
-  if (count >= limit) return `Latest ${formatCount(limit)} ${noun}s`;
-  return `${formatCount(count)} ${noun}${count === 1 ? '' : 's'}`;
+export function countLabel(count: number, noun: string, limit: number, plural = `${noun}s`): string {
+  if (count >= limit) return `Latest ${formatCount(limit)} ${plural}`;
+  return `${formatCount(count)} ${count === 1 ? noun : plural}`;
 }

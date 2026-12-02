@@ -29,6 +29,10 @@ def text_or_none(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def keep_old(new: str | None, old: str | None) -> str | None:
+    return old if new is None else new
+
+
 def apply_event(
     con: sqlite3.Connection, field: str, event: str | None, payload: dict[str, Any], event_at: str, received_at: str
 ) -> None:
@@ -36,7 +40,7 @@ def apply_event(
         store_reply(con, payload, event_at)
     elif field == "message":
         project_message(con, payload, event_at, received_at)
-    elif event == "contact.opt_out":
+    elif field == "contact" and event == "contact.opt_out":
         store_opt_out(con, payload, event_at)
 
 
@@ -80,11 +84,11 @@ def project_message(con: sqlite3.Connection, payload: dict[str, Any], event_at: 
         " scheduled_at = ?, last_event_at = ?, updated_at = ? WHERE message_id = ?",
         (
             status,
-            new_channel or current["channel"],
-            text_or_none(payload.get("template_name")) or current["template_name"],
+            keep_old(new_channel, current["channel"]),
+            keep_old(text_or_none(payload.get("template_name")), current["template_name"]),
             text_or_none(payload.get("reason_code")),
             text_or_none(payload.get("reason")),
-            text_or_none(payload.get("scheduled_at")) or current["scheduled_at"],
+            keep_old(text_or_none(payload.get("scheduled_at")), current["scheduled_at"]),
             event_at,
             received_at,
             message_id,

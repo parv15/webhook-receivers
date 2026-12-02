@@ -1,5 +1,7 @@
+import hashlib
 import hmac
 import json
+import re
 import sqlite3
 from typing import Any
 
@@ -21,30 +23,38 @@ class ApiError(Exception):
         self.message = message
 
 
+def digest(value: str) -> bytes:
+    return hashlib.sha256(value.encode()).digest()
+
+
 def require_admin(request: Request) -> None:
     config: Config = request.app.state.config
     if not config.admin_token:
         raise ApiError(403, "admin_disabled", "The admin API is disabled because ADMIN_TOKEN is not set.")
     header = request.headers.get("authorization", "")
     scheme, _, token = header.partition(" ")
-    if scheme.lower() != "bearer" or not hmac.compare_digest(token.encode(), config.admin_token.encode()):
+    if scheme.lower() != "bearer" or not hmac.compare_digest(digest(token), digest(config.admin_token)):
         raise ApiError(401, "unauthorized", "A valid bearer token is required.")
 
 
-def parse_int(value: str | None, default: int | None, low: int, high: int | None = None) -> int | None:
+def param(request: Request, name: str) -> str | None:
+    values = request.query_params.getlist(name)
+    if len(values) > 1:
+        raise ApiError(400, "invalid_query", f"{name} may be given only once.")
+    return values[0] if values else None
+
+
+def parse_int(value: str | None, default: int | None, low: int, high: int) -> int | None:
     if value is None:
         return default
-    try:
-        number = int(value)
-    except ValueError:
-        raise ApiError(400, "invalid_query", "A query parameter is not valid.") from None
-    if number < low or (high is not None and number > high):
+    digits = value.lstrip("0")
+    if not re.fullmatch(r"[0-9]+", value) or len(digits) > 19 or not low <= int(digits or "0") <= high:
         raise ApiError(400, "invalid_query", "A query parameter is not valid.")
-    return number
+    return int(digits or "0")
 
 
 def limit_of(request: Request) -> int:
-    value = parse_int(request.query_params.get("limit"), 50, 1, 200)
+    value = parse_int(param(request, "limit"), 50, 1, 200)
     assert value is not None
     return value
 
@@ -89,20 +99,20 @@ def query(path: str, sql: str, args: tuple[Any, ...] = ()) -> list[sqlite3.Row]:
         con.close()
 
 
-@router.get("/events", dependencies=[Depends(require_admin)])
+@router.api_route("/events", methods=["GET", "HEAD"], dependencies=[Depends(require_admin)])
 async def list_events(request: Request) -> dict[str, Any]:
     limit = limit_of(request)
-    before = parse_int(request.query_params.get("before"), None, -(2**63))
+    before = parse_int(param(request, "before"), None, 0, 2**63 - 1)
     conditions: list[str] = []
     args: list[Any] = []
     if before is not None:
         conditions.append("seq < ?")
         args.append(before)
-    field = request.query_params.get("field")
+    field = param(request, "field")
     if field:
         conditions.append("field = ?")
         args.append(field)
-    message_id = request.query_params.get("messageId")
+    message_id = param(request, "messageId")
     if message_id:
         conditions.append("message_id = ?")
         args.append(message_id)
@@ -117,7 +127,7 @@ async def list_events(request: Request) -> dict[str, Any]:
     return {"events": events, "nextBefore": events[-1]["seq"] if len(events) == limit else None}
 
 
-@router.get("/messages", dependencies=[Depends(require_admin)])
+@router.api_route("/messages", methods=["GET", "HEAD"], dependencies=[Depends(require_admin)])
 async def list_messages(request: Request) -> dict[str, Any]:
     rows = await run_in_threadpool(
         query,
@@ -128,7 +138,7 @@ async def list_messages(request: Request) -> dict[str, Any]:
     return {"messages": [message_json(row) for row in rows]}
 
 
-@router.get("/messages/{message_id}", dependencies=[Depends(require_admin)])
+@router.api_route("/messages/{message_id}", methods=["GET", "HEAD"], dependencies=[Depends(require_admin)])
 async def get_message(message_id: str, request: Request) -> dict[str, Any]:
     path = request.app.state.config.database_path
     found = await run_in_threadpool(query, path, "SELECT * FROM messages WHERE message_id = ?", (message_id,))
@@ -140,7 +150,7 @@ async def get_message(message_id: str, request: Request) -> dict[str, Any]:
     return {"message": message_json(found[0]), "events": [event_json(row) for row in events]}
 
 
-@router.get("/replies", dependencies=[Depends(require_admin)])
+@router.api_route("/replies", methods=["GET", "HEAD"], dependencies=[Depends(require_admin)])
 async def list_replies(request: Request) -> dict[str, Any]:
     rows = await run_in_threadpool(
         query,
@@ -164,7 +174,7 @@ async def list_replies(request: Request) -> dict[str, Any]:
     }
 
 
-@router.get("/opt-outs", dependencies=[Depends(require_admin)])
+@router.api_route("/opt-outs", methods=["GET", "HEAD"], dependencies=[Depends(require_admin)])
 async def list_opt_outs(request: Request) -> dict[str, Any]:
     rows = await run_in_threadpool(
         query,
@@ -206,6 +216,6 @@ def count_all(path: str) -> dict[str, Any]:
         con.close()
 
 
-@router.get("/stats", dependencies=[Depends(require_admin)])
+@router.api_route("/stats", methods=["GET", "HEAD"], dependencies=[Depends(require_admin)])
 async def stats(request: Request) -> dict[str, Any]:
     return await run_in_threadpool(count_all, request.app.state.config.database_path)

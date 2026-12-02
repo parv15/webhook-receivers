@@ -11,7 +11,7 @@ Each folder is its own project. Work in the one you are changing.
 | `gin/` | none, Go downloads modules | `gofmt -l .`, `go vet ./...` and `go build ./...` |
 | `dashboard/` | `npm install` | `npm run check` and `npm run build` |
 
-Run `python scripts/lint_prose.py` from the repository root as well. CI runs all of these.
+Run `python scripts/lint_prose.py` from the repository root as well. The black-box tests in `tests/` start each receiver as a subprocess and run the same cases against all three: install the three receivers, then `python -m pip install -r tests/requirements.txt` and `python -m pytest tests -q`. Set `STACK=express`, `fastapi` or `gin` to run one. CI runs all of these.
 
 ## The shared behavior
 

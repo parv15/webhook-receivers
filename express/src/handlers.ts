@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { normalizeTime } from './db.ts';
 
 export type JsonObject = Record<string, unknown>;
 
@@ -33,6 +34,8 @@ const COMPLIANCE_KEYWORDS = new Set([
   'help',
   'info',
 ]);
+
+const PSEUDO_CHANNELS = new Set(['sent', 'auto']);
 
 const rank = (status: string) => RANKS[status] ?? 1;
 const text = (value: unknown) => (typeof value === 'string' ? value : null);
@@ -69,7 +72,7 @@ function projectMessage(db: DatabaseSync, { payload, eventTime, receivedAt }: De
       }
     | undefined;
   const channel = text(payload.channel);
-  const keptChannel = channel === null || channel === 'sent' || channel === 'auto';
+  const keptChannel = channel === null || PSEUDO_CHANNELS.has(channel.toLowerCase());
   if (!row) {
     db.prepare(
       `INSERT INTO messages (message_id, status, channel, template_name, reason_code, reason,
@@ -109,7 +112,7 @@ function projectMessage(db: DatabaseSync, { payload, eventTime, receivedAt }: De
   );
 }
 
-function storeReply(db: DatabaseSync, { payload, receivedAt }: Delivery): void {
+function storeReply(db: DatabaseSync, { payload, eventTime }: Delivery): void {
   const messageId = payload.message_id;
   const from = payload.inbound_number;
   if (typeof messageId !== 'string' || typeof from !== 'string') return;
@@ -125,7 +128,7 @@ function storeReply(db: DatabaseSync, { payload, receivedAt }: Delivery): void {
     body,
     text(payload.channel),
     keyword ? 1 : 0,
-    receivedAt,
+    normalizeTime(payload.received_at, eventTime),
   );
 }
 

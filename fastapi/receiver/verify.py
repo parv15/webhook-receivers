@@ -2,6 +2,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -43,11 +44,9 @@ def read_headers(headers: Mapping[str, str]) -> Delivery:
 
 
 def check_timestamp(value: str, now: float) -> None:
-    try:
-        seconds = int(value)
-    except ValueError:
-        raise HeaderError("invalid_timestamp", "The webhook timestamp is not an integer.", 400) from None
-    if abs(now - seconds) > TOLERANCE_SECONDS:
+    if not re.fullmatch(r"-?[0-9]+", value):
+        raise HeaderError("invalid_timestamp", "The webhook timestamp is not an integer.", 400)
+    if abs(now - float(value)) > TOLERANCE_SECONDS:
         raise HeaderError("timestamp_out_of_range", "The webhook timestamp is outside the allowed window.", 401)
 
 
@@ -55,6 +54,8 @@ def signature_matches(secret: str, delivery: Delivery, body: bytes) -> bool:
     try:
         key = base64.b64decode(secret.removeprefix("whsec_"), validate=True)
     except (binascii.Error, ValueError):
+        return False
+    if not key:
         return False
     signed = f"{delivery.signed_id}.{delivery.timestamp}.".encode() + body
     digest = hmac.new(key, signed, hashlib.sha256).digest()

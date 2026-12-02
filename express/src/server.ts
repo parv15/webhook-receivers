@@ -1,9 +1,21 @@
 import { createApp } from './app.ts';
-import { loadConfig } from './config.ts';
+import { type Config, loadConfig } from './config.ts';
 import { openDatabase } from './db.ts';
 import { startRetention } from './retention.ts';
 
-const config = loadConfig();
+function exitWith(message: string): never {
+  console.error(message);
+  process.exit(1);
+}
+
+const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+let config: Config;
+try {
+  config = loadConfig();
+} catch (error) {
+  exitWith(reason(error));
+}
 if (config.webhookSecret === '') {
   console.warn(
     'SENT_DM_WEBHOOK_SECRET is not set. The webhook route answers 503 until you run the register command and restart.',
@@ -12,11 +24,23 @@ if (config.webhookSecret === '') {
 if (config.adminToken === '') {
   console.warn('ADMIN_TOKEN is not set. The admin API and the dashboard stay switched off.');
 }
-const db = openDatabase(config.databasePath);
+let db: ReturnType<typeof openDatabase>;
+try {
+  db = openDatabase(config.databasePath);
+} catch (error) {
+  exitWith(`Cannot open the database at ${config.databasePath}: ${reason(error)}`);
+}
 startRetention(db, config.retentionDays);
 
 const server = createApp(config, db).listen(config.port, () => {
   console.log(`Webhook receiver listening on port ${config.port}`);
+});
+server.on('error', (error: NodeJS.ErrnoException) => {
+  exitWith(
+    error.code === 'EADDRINUSE'
+      ? `Port ${config.port} is already in use. Set PORT to a free port.`
+      : reason(error),
+  );
 });
 
 function shutdown() {

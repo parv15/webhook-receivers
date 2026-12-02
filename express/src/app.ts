@@ -8,21 +8,40 @@ import express, {
 } from 'express';
 import { adminRouter, HttpError } from './admin.ts';
 import type { Config } from './config.ts';
-import { inTransaction } from './db.ts';
+import { inTransaction, normalizeTime } from './db.ts';
 import { handleDelivery, type JsonObject } from './handlers.ts';
 import { signatureMatches, TOLERANCE_SECONDS } from './verify.ts';
 
 const MAX_BODY_BYTES = 1048576;
-const RFC3339 = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/;
+const MAX_NESTING = 64;
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function methodNotAllowed(): never {
   throw new HttpError(405, 'method_not_allowed', 'This method is not allowed on this path.');
 }
 
-function normalizeTime(value: unknown, fallback: string): string {
-  if (typeof value !== 'string' || !RFC3339.test(value)) return fallback;
-  const ms = Date.parse(value);
-  return Number.isNaN(ms) ? fallback : new Date(ms).toISOString();
+function nesting(value: unknown): number {
+  if (typeof value !== 'object' || value === null) return 0;
+  return 1 + Object.values(value).reduce((deepest, child) => Math.max(deepest, nesting(child)), 0);
+}
+
+function parseEnvelope(raw: Buffer): JsonObject {
+  const invalid = () =>
+    new HttpError(400, 'invalid_payload', 'The body must be a JSON object with a string field.');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(UTF8.decode(raw));
+    if (nesting(parsed) > MAX_NESTING) throw new Error('nested too deeply');
+  } catch {
+    throw invalid();
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalid();
+  const envelope = parsed as JsonObject;
+  const inner = envelope.payload;
+  const innerOk =
+    inner === undefined || (!!inner && typeof inner === 'object' && !Array.isArray(inner));
+  if (typeof envelope.field !== 'string' || !innerOk) throw invalid();
+  return envelope;
 }
 
 function webhookRoute(config: Config, db: DatabaseSync): RequestHandler {
@@ -50,29 +69,18 @@ function webhookRoute(config: Config, db: DatabaseSync): RequestHandler {
     if (!signatureMatches(config.webhookSecret, signedId, timestamp, raw, signature)) {
       throw new HttpError(401, 'signature_mismatch', 'The webhook signature does not match.');
     }
-    const rawText = raw.toString('utf8');
-    let envelope: JsonObject;
-    try {
-      const parsed: unknown = JSON.parse(rawText);
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
-      envelope = parsed as JsonObject;
-      if (typeof envelope.field !== 'string') throw new Error();
-      const inner = envelope.payload;
-      if (inner !== undefined && (!inner || typeof inner !== 'object' || Array.isArray(inner))) {
-        throw new Error();
-      }
-    } catch {
-      throw new HttpError(400, 'invalid_payload', 'The body must be a JSON object with a field.');
-    }
+    const envelope = parseEnvelope(raw);
     const payload = (envelope.payload ?? {}) as JsonObject;
+    const rawText = raw.toString('utf8');
     const receivedAt = new Date().toISOString();
     const eventTime = normalizeTime(envelope.timestamp, receivedAt);
     try {
       const duplicate = inTransaction(db, () => {
         const inserted = db
           .prepare(
-            `INSERT OR IGNORE INTO events (id, field, event, message_id, event_timestamp,
-               received_at, signature_version, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO events (id, field, event, message_id, event_timestamp,
+               received_at, signature_version, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO NOTHING`,
           )
           .run(
             eventId,
@@ -106,6 +114,10 @@ const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     res.status(413).json({ error: 'The body is larger than 1 MiB.', code: 'payload_too_large' });
     return;
   }
+  if (typeof err?.status === 'number' && err.status >= 400 && err.status < 500) {
+    res.status(err.status).json({ error: 'The request could not be read.', code: 'bad_request' });
+    return;
+  }
   console.error(err);
   res.status(500).json({ error: 'An unexpected error occurred.', code: 'internal_error' });
 };
@@ -113,6 +125,8 @@ const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
 export function createApp(config: Config, db: DatabaseSync) {
   const app = express();
   app.disable('x-powered-by');
+  app.set('strict routing', true);
+  app.set('case sensitive routing', true);
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.set('X-Content-Type-Options', 'nosniff');
     if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store');
@@ -134,10 +148,16 @@ export function createApp(config: Config, db: DatabaseSync) {
     }
     next();
   };
+  // The signature covers the bytes exactly as sent, so the body must never be decoded.
+  const keepEncoded: RequestHandler = (req, _res, next) => {
+    delete req.headers['content-encoding'];
+    next();
+  };
   app
     .route('/webhooks/sent')
     .post(
       requireSecret,
+      keepEncoded,
       express.raw({ type: () => true, limit: MAX_BODY_BYTES }),
       webhookRoute(config, db),
     )

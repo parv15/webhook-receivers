@@ -1,10 +1,10 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 export const TOLERANCE_SECONDS = 300;
 
 function decodeSecret(secret: string): Buffer | null {
   const encoded = secret.startsWith('whsec_') ? secret.slice('whsec_'.length) : secret;
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return null;
+  if (encoded.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return null;
   const key = Buffer.from(encoded, 'base64');
   return key.length > 0 ? key : null;
 }
@@ -32,8 +32,8 @@ export function signatureMatches(
   return matched;
 }
 
+const digest = (value: string) => createHash('sha256').update(value).digest();
+
 export function safeEqual(a: string, b: string): boolean {
-  const left = Buffer.from(a);
-  const right = Buffer.from(b);
-  return left.length === right.length && timingSafeEqual(left, right);
+  return timingSafeEqual(digest(a), digest(b));
 }

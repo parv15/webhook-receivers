@@ -8,14 +8,19 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/parv15/webhook-receivers/gin/internal/db"
 	"github.com/parv15/webhook-receivers/gin/internal/verify"
 )
 
-const MaxBodyBytes = 1 << 20
+const (
+	MaxBodyBytes = 1 << 20
+	maxNesting   = 64
+)
 
 type Webhook struct {
 	DB     *sql.DB
@@ -115,31 +120,48 @@ func readBody(c *gin.Context) ([]byte, bool) {
 	return body, true
 }
 
+func nesting(value any) int {
+	var children []any
+	switch v := value.(type) {
+	case map[string]any:
+		for _, child := range v {
+			children = append(children, child)
+		}
+	case []any:
+		children = v
+	default:
+		return 0
+	}
+	deepest := 0
+	for _, child := range children {
+		deepest = max(deepest, nesting(child))
+	}
+	return 1 + deepest
+}
+
 func parseEvent(body []byte) (Event, bool) {
-	var envelope map[string]json.RawMessage
-	if json.Unmarshal(body, &envelope) != nil || envelope == nil {
+	var envelope map[string]any
+	if !utf8.Valid(body) || json.Unmarshal(body, &envelope) != nil || envelope == nil || nesting(envelope) > maxNesting {
 		return Event{}, false
 	}
-	var event Event
-	if json.Unmarshal(envelope["field"], &event.Field) != nil {
+	field, ok := envelope["field"].(string)
+	if !ok {
 		return Event{}, false
 	}
-	_ = json.Unmarshal(envelope["event"], &event.Name)
-	_ = json.Unmarshal(envelope["timestamp"], &event.Timestamp)
+	event := Event{Field: field, Payload: map[string]any{}}
+	event.Name, event.Named = envelope["event"].(string)
+	event.Timestamp, _ = envelope["timestamp"].(string)
 	if raw, present := envelope["payload"]; present {
-		if json.Unmarshal(raw, &event.Payload) != nil || event.Payload == nil {
+		if event.Payload, ok = raw.(map[string]any); !ok {
 			return Event{}, false
 		}
-	}
-	if event.Payload == nil {
-		event.Payload = map[string]any{}
 	}
 	return event, true
 }
 
 func insertEvent(ctx context.Context, tx db.Querier, e Event, version int, body string) (bool, error) {
 	var name, messageID any
-	if e.Name != "" {
+	if e.Named {
 		name = e.Name
 	}
 	if id, ok := e.Payload["message_id"].(string); ok {
@@ -156,11 +178,17 @@ func insertEvent(ctx context.Context, tx db.Querier, e Event, version int, body 
 	return n > 0, err
 }
 
+var rfc3339 = regexp.MustCompile(`^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$`)
+
 func eventTime(value, fallback string) string {
-	if t, err := time.Parse(time.RFC3339, value); err == nil {
-		return db.Stamp(t)
+	if !rfc3339.MatchString(value) {
+		return fallback
 	}
-	return fallback
+	t, err := time.Parse(time.RFC3339, value)
+	if year := t.UTC().Year(); err != nil || year < 1 || year > 9999 {
+		return fallback
+	}
+	return db.Stamp(t)
 }
 
 func isNoRows(err error) bool { return errors.Is(err, sql.ErrNoRows) }

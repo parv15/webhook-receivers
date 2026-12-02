@@ -15,6 +15,12 @@ This repository holds three small webhook receivers for the [Sent](https://sent.
   <img alt="License MIT" src="https://img.shields.io/badge/license-MIT-green.svg">
 </p>
 
+**Key Sent integration files**
+
+- [`express/src/verify.ts`](express/src/verify.ts), [`fastapi/receiver/verify.py`](fastapi/receiver/verify.py) and [`gin/internal/verify/verify.go`](gin/internal/verify/verify.go) check the webhook signature.
+- [`express/src/handlers.ts`](express/src/handlers.ts), [`fastapi/receiver/handlers.py`](fastapi/receiver/handlers.py) and [`gin/internal/handlers/process.go`](gin/internal/handlers/process.go) apply each event.
+- [`express/src/cli.ts`](express/src/cli.ts), [`fastapi/receiver/cli.py`](fastapi/receiver/cli.py) and [`gin/cmd/cli/main.go`](gin/cmd/cli/main.go) register the webhook and ask Sent for a test delivery through the official SDKs.
+
 ## Why this repo exists
 
 Sent's docs explain how webhooks are signed, retried and ordered, and they say the SDKs do not verify incoming webhooks for you. Every team that wants delivery status or replies therefore writes the same code by hand: check the signature on the raw body, refuse old requests, ignore duplicates and handle events that arrive out of order. The mistakes are easy to make and hard to notice, because the app still seems to work. A forged event can mark a message delivered, and a retried event can send a customer a second text.
@@ -25,7 +31,9 @@ This repository is a tested reference for that code, in the language you already
 
 **You can skip it when** you only send messages and never read their status, or when your platform already verifies Sent's signatures for you.
 
-What you get that a code snippet does not: three receivers that behave the same way and pass the same 96 tests, a message status that stays correct when events arrive late or twice, a dashboard that shows what actually happened to each message, and commands that register the webhook and ask Sent for a test delivery.
+What you get that a code snippet does not: three receivers that behave the same way and pass the same black-box suite, a message status that stays correct when events arrive late or twice, a dashboard that shows what actually happened to each message, and commands that register the webhook and ask Sent for a test delivery.
+
+The suite in `tests/` starts each receiver as a subprocess and runs 566 cases against it, 1,696 in total, covering signature edge cases, timestamps, malformed bodies, the message projection, replies and opt outs, the admin API, the commands against a local fake Sent API, shutdown, busy databases and eight parallel deliveries. The dashboard has 172 more tests under `npm test`. CI runs both.
 
 ## The problem
 
@@ -149,7 +157,7 @@ Without a secret the receiver answers every webhook with 503 `secret_not_configu
 
 ## Live checks
 
-All three receivers were registered with a real Sent account through their own `register` commands. Each one then received a real text sent to a verified test number and stored `message.queued`, `message.routed`, `message.sent` and `message.delivered` as version 2 deliveries, ending with the message as `DELIVERED` on `sms`. The `test` command reached all three as well. The Sent account has no WhatsApp channel, so a real WhatsApp to SMS reroute was not run. The reroute is covered by tests that post the same sequence of signed events.
+All three receivers were registered with a real Sent account through their own `register` commands, one after the other behind the same tunnel. Each one answered the `test` command, then received a real text sent to a verified number and stored `message.queued`, `message.routed`, `message.sent` and `message.delivered` as version 2 deliveries, ending with the message as `DELIVERED`. The webhooks were deleted afterwards. The account has no WhatsApp channel, so a real WhatsApp to SMS reroute was not run. The reroute is covered by tests that post the same sequence of signed events.
 
 ## Screenshots
 
@@ -254,6 +262,8 @@ return "processed"
 | No signature matches, including a body changed by one byte | Answers 401 `signature_mismatch` and stores nothing. |
 | The body is not a JSON object with a string `field` | Answers 400 `invalid_payload` after the signature check and stores nothing. |
 | The body is over 1 MiB | Answers 413 `payload_too_large`. |
+| The JSON is not valid UTF-8, holds `NaN` or is nested deeper than 64 levels | Answers 400 `invalid_payload` after the signature check and stores nothing. Answering 500 would make Sent retry it forever. |
+| A query parameter is malformed or repeated | Answers 400 `invalid_query`. |
 | The same event arrives again, even 16 times at once | Processes it once and answers `duplicate` for the rest. |
 | Your handler throws | Rolls back, stores nothing and answers 500 `processing_failed`. The retry is processed normally. |
 | Events arrive out of order | The message keeps the newest state, and a delivered message never moves back. |
@@ -281,8 +291,8 @@ All settings are environment variables, usually kept in `.env`. A variable that 
 | `SENT_DM_API_KEY` | empty | receivers | API key for the `register` and `test` commands only. |
 | `ADMIN_TOKEN` | empty | receivers, dashboard | Bearer token for `/api/*`. The dashboard needs the same value. |
 | `DATABASE_PATH` | `./data/events.db` | receivers | SQLite file. The folder is created when missing. |
-| `RETENTION_DAYS` | `30` | receivers | Days to keep events. `0` keeps everything. |
-| `PORT` | 3000, 8000 or 8080 | receivers, dashboard | HTTP port. |
+| `RETENTION_DAYS` | `30` | receivers | Days to keep events, from 0 to 36500. `0` keeps everything. |
+| `PORT` | 3000, 8000 or 8080 | receivers, dashboard | HTTP port, from 1 to 65535. |
 | `RECEIVER_URL` | `http://localhost:8000` | dashboard | Address of the receiver to show. |
 | `DASHBOARD_PASSWORD` | empty | dashboard | Password for the dashboard. Empty shows a setup message only. |
 
@@ -311,12 +321,32 @@ Every error has the same shape, `{"error": "A plain sentence.", "code": "snake_c
 ## Project layout
 
 ```text
-express/      Express 5 receiver in TypeScript
-fastapi/      FastAPI receiver in Python
-gin/          Gin receiver in Go
-dashboard/    Next.js dashboard for any of the three
-docs/         Banner, diagram, screenshots and the demo recording
-scripts/      Prose check used by CI
+express/
+  src/verify.ts        Signature check
+  src/handlers.ts      Event handlers, where your logic goes
+  src/app.ts           Routes, size limit and the webhook transaction
+  src/admin.ts         Admin API
+  src/cli.ts           register and test commands
+  src/db.ts            SQLite schema and connection
+  src/retention.ts     Hourly pruning of old events
+fastapi/
+  receiver/verify.py   Signature check
+  receiver/handlers.py Event handlers, where your logic goes
+  receiver/main.py     Routes, size limit and the webhook transaction
+  receiver/admin.py    Admin API
+  receiver/cli.py      register and test commands
+  receiver/db.py       SQLite schema and connection
+gin/
+  internal/verify/     Signature check
+  internal/handlers/   Webhook route and event handlers, where your logic goes
+  internal/admin/      Admin API
+  cmd/receiver/        The server
+  cmd/cli/             register and test commands
+dashboard/             Next.js dashboard for any of the three
+tests/                 Black-box suite that starts each receiver as a subprocess
+docs/                  Banner, diagram, screenshots and the demo recording
+scripts/lint_prose.py  Prose check used by CI
+render.yaml            Render blueprint for the FastAPI receiver and the dashboard
 ```
 
 Each receiver keeps its verifier, its handlers, its admin routes and its retention job in separate files, so you can copy only the part you need. The folder READMEs list them.
@@ -335,13 +365,13 @@ The button reads `render.yaml` and creates two services: the FastAPI receiver an
 4. Copy `SENT_DM_WEBHOOK_SECRET` from that `.env` into the `webhook-receiver` environment on Render. Render redeploys and the webhook route starts verifying signatures.
 5. Open the `webhook-dashboard` address and sign in with `DASHBOARD_PASSWORD`. The dashboard already knows the receiver address and the admin token, because the blueprint connects them.
 
-The Render build and start commands were run outside Render, and `render.yaml` passes Render's published schema. The button itself was not clicked, so the first deploy is the first full test. The Express and Gin receivers are not part of the button. Use their Dockerfiles for those.
+The blueprint needs a Render account. The receiver runs on the Starter plan because it needs a disk, and the Express and Gin receivers are not part of the button. Use their Dockerfiles for those.
 
 ### Anywhere else
 
 Each folder builds with its own `Dockerfile`. Run one receiver and the dashboard side by side, give the receiver a persistent volume for `DATABASE_PATH`, put both behind HTTPS and make your proxy set `X-Forwarded-For` so that the dashboard rate limits the real client address. Register the public address of the receiver with the `register` command.
 
-The Docker images have not been built where this repository was made, because Docker Hub could not be reached from that network. The Dockerfiles were checked by hand and by running the same steps outside Docker from a fresh clone: the compiled Express output, the standalone dashboard build, the FastAPI receiver and the Gin receiver all started and answered requests. Build each image once in your own environment before you rely on it.
+Each image builds and starts, and each receiver answered a signed delivery and showed the stored message through the admin API. The Dockerfiles run the server as the main process, so `docker stop` reaches it and lets in-flight requests finish.
 
 ## Contributing and security
 
