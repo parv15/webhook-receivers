@@ -415,50 +415,60 @@ Every error has the same shape, `{"error": "A plain sentence.", "code": "snake_c
 ## Project layout
 
 ```text
-express/
-  src/verify.ts        Signature check
-  src/handlers.ts      Event handlers, where your logic goes
-  src/app.ts           Routes, size limit and the webhook transaction
-  src/admin.ts         Admin API
-  src/outbox.ts        Alert texts, the outbox insert and the background worker
-  src/refused.ts       The last 50 refused deliveries, in memory
-  src/cli.ts           register and test commands
-  src/config.ts        Environment and .env loading
-  src/db.ts            SQLite schema and connection
-  src/retention.ts     Hourly pruning of old events
-fastapi/
-  receiver/verify.py   Signature check
-  receiver/handlers.py Event handlers, where your logic goes
-  receiver/main.py     Routes, size limit and the webhook transaction
-  receiver/admin.py    Admin API
-  receiver/outbox.py   Alert texts, the outbox insert and the background worker
-  receiver/refused.py  The last 50 refused deliveries, in memory
-  receiver/cli.py      register and test commands
-  receiver/config.py   Environment and .env loading
-  receiver/db.py       SQLite schema and connection
-  receiver/retention.py Hourly pruning of old events
-gin/
-  internal/verify/     Signature check
-  internal/handlers/   Webhook route and event handlers, where your logic goes
-  internal/outbox/     Alert texts, the outbox insert and the background worker
-  internal/refused/    The last 50 refused deliveries, in memory
-  internal/admin/      Admin API
-  internal/config/     Environment and .env loading
-  internal/db/         SQLite schema and connection
-  internal/retention/  Hourly pruning of old events
-  cmd/receiver/        The server
-  cmd/cli/             register and test commands
-dashboard/             Next.js dashboard for any of the three
-tests/                 Black-box suite that starts each receiver as a subprocess
-scripts/simulate.py    Posts signed scenario events to a receiver
-scripts/replay.py      Posts a stored event again with a fresh signature
-scripts/seed_demo.py   Fills a receiver with a day of sample data
-scripts/sentsim.py     Shared signing and scenario code for the three scripts above
-scripts/lint_prose.py  Prose check used by CI
-docs/troubleshooting.md Why a delivery is refused or missing, and the fix
-docs/use-cases.md      Recipes for Maple Street Dental
-docs/                  Also the banner, diagram, screenshots and the demo recording
-render.yaml            Render blueprint for the FastAPI receiver and the dashboard
+webhook-receivers/
+├── express/
+│   └── src/
+│       ├── verify.ts       Signature check
+│       ├── handlers.ts     Event handlers, where your logic goes
+│       ├── app.ts          Routes, size limit and the webhook transaction
+│       ├── admin.ts        Admin API
+│       ├── outbox.ts       Alert texts, the outbox insert and the background worker
+│       ├── refused.ts      The last 50 refused deliveries, in memory
+│       ├── cli.ts          register and test commands
+│       ├── config.ts       Environment and .env loading
+│       ├── db.ts           SQLite schema and connection
+│       └── retention.ts    Hourly pruning of old events
+├── fastapi/
+│   └── receiver/
+│       ├── verify.py       Signature check
+│       ├── handlers.py     Event handlers, where your logic goes
+│       ├── main.py         Routes, size limit and the webhook transaction
+│       ├── admin.py        Admin API
+│       ├── outbox.py       Alert texts, the outbox insert and the background worker
+│       ├── refused.py      The last 50 refused deliveries, in memory
+│       ├── cli.py          register and test commands
+│       ├── config.py       Environment and .env loading
+│       ├── db.py           SQLite schema and connection
+│       └── retention.py    Hourly pruning of old events
+├── gin/
+│   ├── cmd/
+│   │   ├── receiver/       The server
+│   │   └── cli/            register and test commands
+│   └── internal/
+│       ├── verify/         Signature check
+│       ├── handlers/       Webhook route and event handlers, where your logic goes
+│       ├── outbox/         Alert texts, the outbox insert and the background worker
+│       ├── refused/        The last 50 refused deliveries, in memory
+│       ├── admin/          Admin API
+│       ├── config/         Environment and .env loading
+│       ├── db/             SQLite schema and connection
+│       └── retention/      Hourly pruning of old events
+├── dashboard/              Next.js dashboard for any of the three
+├── tests/                  Black-box suite that starts each receiver as a subprocess
+├── scripts/
+│   ├── simulate.py         Posts signed scenario events to a receiver
+│   ├── replay.py           Posts a stored event again with a fresh signature
+│   ├── seed_demo.py        Fills a receiver with a day of sample data
+│   ├── sentsim.py          Shared signing and scenario code for the three scripts above
+│   └── lint_prose.py       Prose check used by CI
+├── docs/
+│   ├── troubleshooting.md  Why a delivery is refused or missing, and the fix
+│   ├── use-cases.md        Recipes for Maple Street Dental
+│   ├── banner.svg          The banner
+│   ├── flow.svg            The diagram of one webhook
+│   ├── demo.gif            The demo recording
+│   └── screenshots/        Dashboard screenshots
+└── render.yaml             Render blueprint for the FastAPI receiver and the dashboard
 ```
 
 Each receiver keeps its verifier, its handlers, its alert outbox, its admin routes and its retention job in separate files, so you can copy only the part you need. The folder READMEs list them.
@@ -491,32 +501,42 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the checks to run before a pull reque
 
 ## FAQ
 
-Why does each receiver have its own folder instead of a shared library?
+**Why does each receiver have its own folder instead of a shared library?**
+
 These are starters that people copy into their own projects. A shared library would make you copy two things and learn a third.
 
-Why SQLite?
+**Why SQLite?**
+
 It keeps the starter to one file and gives real transactions. Switching to Postgres means changing `db` in your copy, and the transaction shape stays the same.
 
-Why answer after the work instead of acknowledging first?
+**Why answer after the work instead of acknowledging first?**
+
 The work is a few indexed writes, so it finishes in milliseconds. Doing it before answering means a failure becomes a 500 and Sent retries, instead of an event being lost after a 200. Slow work, such as posting an alert to chat, goes into the outbox and runs after the answer.
 
-Why does a refused delivery not show up in the events table?
+**Why does a refused delivery not show up in the events table?**
+
 The events table holds only deliveries that passed every check and were stored. A refused delivery is turned away before anything is written, and Sent retries it. Read `GET /api/refused` or open the `Refused deliveries` page to see why, and follow [docs/troubleshooting.md](docs/troubleshooting.md).
 
-Why does the receiver not send texts?
+**Why does the receiver not send texts?**
+
 The receiver listens to what Sent reports. Sending is a separate job that your own code does through the Sent API, and keeping the two apart means a failure in your sending code cannot stop events from being stored.
 
-Can I use Slack or another chat tool?
+**Can I use Slack or another chat tool?**
+
 The alert worker posts `{"text": "..."}`, the body of a Slack incoming webhook, so Slack works as it is. Another tool works when it accepts that body at an `https://` address, or you can write your own sender in the handler file and a worker.
 
-What if my alert endpoint is down?
+**What if my alert endpoint is down?**
+
 The webhook answer does not change, because the worker runs after the answer. It retries with doubling waits up to `ALERT_RETRY_ATTEMPTS` times and then marks the alert as failed. `GET /api/attention` shows the counts and the last error, and the item stays on the `Needs attention` list either way.
 
-Can I run the receiver without the dashboard?
+**Can I run the receiver without the dashboard?**
+
 Yes. The dashboard only reads the admin API, and the receiver works on its own.
 
-Do I need WhatsApp or RCS to use this?
+**Do I need WhatsApp or RCS to use this?**
+
 No. The receivers handle events from every channel, and they work with only SMS connected.
 
-How do I add my own logic?
+**How do I add my own logic?**
+
 Edit the handler file named in the table above. Your code runs inside the transaction that stores the event, so a failure there rolls the event back and Sent retries it. Keep it to quick database writes and put slow work in a worker.
