@@ -135,7 +135,7 @@ Note that `compliance_keyword` is about the keywords that Sent handles itself. W
 
 A patient who sends STOP must not receive more texts.
 
-- The Sent events are `message.received` for the reply and `contact.opt_out` for the consent change. Sent handles the keyword itself. It stops sending and reports the change as `contact.opt_out`.
+- The Sent events are `message.received` for the reply and `contact.opt_out` for the consent change. Sent handles the keyword itself. It stops sending and reports the change as `contact.opt_out`. A contact who texts START opts back in, which Sent reports as `contact.opt_in` with `payload.opt_out` set to `false`.
 - Out of the box, the receiver stores the STOP reply in `replies` with `compliance_keyword` set, which keeps it out of `Needs attention`. It records the latest choice of each contact in `opt_outs`, and an older event never overwrites a newer one. When the opt out row changed, the receiver creates an alert:
 
 ```text
@@ -145,7 +145,7 @@ Contact +1******0100 opted out (source INBOUND_KEYWORD).
 A contact that opts back in reads `opted back in` instead. The part in brackets is left out when the event has no source.
 
 - Read the current choices with `GET /api/opt-outs`. Each entry holds the phone number, `optedOut`, `source` and `eventAt`.
-- To keep another system in step, for example the clinic's own patient list, add a statement to the handler for `contact.opt_out` that updates your table, as in the recipe for the schedule. Use `payload.from` as the phone number and `payload.opt_out` as the choice.
+- To keep another system in step, for example the clinic's own patient list, add a statement to the handler for `contact.opt_out` and `contact.opt_in` that updates your table, as in the recipe for the schedule. Use `payload.from` as the phone number and `payload.opt_out` as the choice.
 
 The receiver does not stop your own sending. Check the contact's opt out state before your code sends a text, and rely on Sent for the final enforcement. A message to an opted out patient comes back as `message.filtered`.
 

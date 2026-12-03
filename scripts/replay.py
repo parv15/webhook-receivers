@@ -1,7 +1,7 @@
 """Posts a stored event to a receiver again, signed with a fresh timestamp.
 
 Example:
-    python scripts/replay.py --db fastapi/data/webhooks.db --event-id ID --url http://localhost:8000/webhooks/sent --secret whsec_...
+    python scripts/replay.py --db fastapi/data/events.db --event-id ID --url http://localhost:8000/webhooks/sent --secret whsec_...
 """
 
 from __future__ import annotations

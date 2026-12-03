@@ -45,7 +45,7 @@ The receiver covers the listening half of that story. It does not send texts. It
 
 What you get that a code snippet does not: three receivers that behave the same way and pass the same black-box suite, a message status that stays correct when events arrive late or twice, an alert outbox that never slows the webhook answer, a dashboard that shows what actually happened to each message, simulation scripts that need no tunnel, and commands that register the webhook and ask Sent for a test delivery.
 
-The suite in `tests/` starts each receiver as a subprocess and runs 824 cases against it, 2402 in total. The cases cover signature edge cases, timestamps, malformed bodies, the message projection, replies and opt outs, the alert outbox, the attention list, the refused deliveries, the admin API, the commands against a local fake Sent API, the simulation scripts, shutdown, busy databases and eight parallel deliveries. The dashboard has 223 more tests under `npm test`. CI runs both.
+The suite in `tests/` starts each receiver as a subprocess and runs 828 cases against it, 2414 in total. The cases cover signature edge cases, timestamps, malformed bodies, the message projection, replies and opt outs, the alert outbox, the attention list, the refused deliveries, the admin API, the commands against a local fake Sent API, the simulation scripts, shutdown, busy databases and eight parallel deliveries. The dashboard has 223 more tests under `npm test`. CI runs both.
 
 ## What this repo solves
 
@@ -256,7 +256,7 @@ The screenshots come from the running dashboard with sample data for a fictional
 | --- | --- |
 | `message.queued`, `routed`, `sent`, `delivered`, `read`, `failed`, `filtered`, `blocked`, `scheduled`, `cancelled` | Stores the event and updates the message row. Failed, filtered and blocked events keep `reason_code` and `reason`, and they queue an alert when the update changed the message. |
 | `message.received` | Stores the event and adds a row to `replies`, with `compliance_keyword` set for stop, cancel, unsubscribe, quit, end, start, unstop, subscribe, help and info. A reply that is not one of those words queues an alert. |
-| `contact.opt_out` | Stores the event and records the contact's latest choice in `opt_outs`. An older event never overwrites a newer one. A change queues an alert. |
+| `contact.opt_out`, `contact.opt_in` | Stores the event and records the contact's latest choice in `opt_outs`. An older event never overwrites a newer one. A change queues an alert. |
 | `templates.*`, `channel.*`, `link.*`, `call.*` and anything new | Stores the event only. |
 
 Message statuses follow event time. A later event replaces an earlier one, a `DELIVERED` message can become `READ` and never goes back, and a `QUEUED` event after a `FAILED` one, which is how a reroute starts, replaces the failure.

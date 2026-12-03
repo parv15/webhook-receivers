@@ -47,7 +47,7 @@ func Process(ctx context.Context, tx db.Querier, e Event) error {
 			a := outbox.MessageAlert(kind, e.Payload)
 			alert = &a
 		}
-	case e.Field == "contact" && e.Name == "contact.opt_out":
+	case e.Field == "contact" && (e.Name == "contact.opt_out" || e.Name == "contact.opt_in"):
 		written, err := saveOptOut(ctx, tx, e)
 		if err != nil {
 			return err

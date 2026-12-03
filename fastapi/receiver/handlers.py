@@ -21,6 +21,7 @@ RANKS = {
 }
 COMPLIANCE_KEYWORDS = {"stop", "cancel", "unsubscribe", "quit", "end", "start", "unstop", "subscribe", "help", "info"}
 MESSAGE_ALERTS = {"message.failed": "failed", "message.blocked": "blocked", "message.filtered": "filtered"}
+OPT_EVENTS = ("contact.opt_out", "contact.opt_in")
 
 
 def rank(status: str) -> int:
@@ -56,7 +57,7 @@ def apply_event(
     elif field == "message":
         if project_message(con, payload, event_at, received_at) and event in MESSAGE_ALERTS:
             alert = (MESSAGE_ALERTS[event], text_or_none(payload.get("message_id")))
-    elif field == "contact" and event == "contact.opt_out" and store_opt_out(con, payload, event_at):
+    elif field == "contact" and event in OPT_EVENTS and store_opt_out(con, payload, event_at):
         alert = ("opt_out", None)
     # Add your own logic here. It runs inside the delivery transaction, before the alert row is written.
     if alerts and alert:

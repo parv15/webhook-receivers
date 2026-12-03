@@ -264,6 +264,17 @@ def test_opt_outs_and_opt_ins_alert_with_the_source_and_stale_events_do_not(aler
     assert [row[0] for row in outbox(alerting, "kind")] == ["opt_out"] * 3
 
 
+def test_a_contact_opt_in_event_queues_the_opt_back_in_alert(alerting, sink):
+    phone = "+14155550148"
+    deliver(alerting, opt_event(phone, True, 10))
+    deliver(alerting, opt_event(phone, False, 20, event="contact.opt_in", source="INBOUND_KEYWORD", text="START"))
+    assert sink.wait_for(2)
+    time.sleep(0.4)
+    assert sink.texts() == ["Contact +1******0148 opted out (source INBOUND_KEYWORD).", "Contact +1******0148 opted back in (source INBOUND_KEYWORD)."]
+    assert [row[0] for row in outbox(alerting, "kind")] == ["opt_out"] * 2
+    assert alerting.sql("SELECT opted_out FROM opt_outs WHERE phone = ?", (phone,)) == [(0,)]
+
+
 @pytest.mark.parametrize("flag,phone", [("true", "+14155550148"), (None, "+14155550148"), (True, None), (True, 5)])
 def test_an_opt_out_that_is_not_stored_does_not_alert(alerting, sink, flag, phone):
     deliver(alerting, opt_event(phone, flag))

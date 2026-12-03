@@ -958,10 +958,10 @@ def test_a_reply_does_not_create_or_change_a_message(srv):
 # ---------------------------------------------------------------------------
 
 
-def opt_event(srv, phone, flag, offset, source="INBOUND_KEYWORD", field="contact", **extra):
+def opt_event(srv, phone, flag, offset, source="INBOUND_KEYWORD", field="contact", event="contact.opt_out", **extra):
     payload = {"account_id": "a", "contact_id": "c", "from": phone, "to": "+14155550100", "opt_out": flag, "source": source, "channel": "sms", "text": "STOP", "message_id": mid()}
     payload.update(extra)
-    return deliver(srv, envelope(field, "contact.opt_out", payload, iso(offset)))
+    return deliver(srv, envelope(field, event, payload, iso(offset)))
 
 
 def opt_row(srv, phone: str) -> dict | None:
@@ -1024,6 +1024,30 @@ def test_an_opt_out_source_that_is_not_text_is_stored_as_null(srv):
 def test_a_contact_opt_out_event_name_under_another_field_does_not_touch_opt_outs(srv, field):
     phone = fresh_phone()
     assert opt_event(srv, phone, True, 1, field=field).status_code == 200
+    assert opt_row(srv, phone) is None
+
+
+def test_a_contact_opt_in_event_records_the_opt_back_in(srv):
+    phone = fresh_phone()
+    assert opt_event(srv, phone, True, 1).status_code == 200
+    assert opt_row(srv, phone)["optedOut"] is True
+    assert opt_event(srv, phone, False, 2, source="INBOUND_KEYWORD", event="contact.opt_in", text="START").status_code == 200
+    row = opt_row(srv, phone)
+    assert row["optedOut"] is False and row["source"] == "INBOUND_KEYWORD"
+
+
+def test_a_contact_opt_in_event_follows_the_same_ordering_rules_as_an_opt_out(srv):
+    phone = fresh_phone()
+    opt_event(srv, phone, False, 5, event="contact.opt_in")
+    opt_event(srv, phone, True, 3)
+    assert opt_row(srv, phone)["optedOut"] is False
+    opt_event(srv, phone, True, 9)
+    assert opt_row(srv, phone)["optedOut"] is True
+
+
+def test_a_contact_opt_in_event_under_another_field_does_not_touch_opt_outs(srv):
+    phone = fresh_phone()
+    assert opt_event(srv, phone, False, 1, field="message", event="contact.opt_in").status_code == 200
     assert opt_row(srv, phone) is None
 
 

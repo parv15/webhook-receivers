@@ -91,10 +91,10 @@ def reply_event(text, **extra) -> dict:
     return envelope("message", "message.received", payload)
 
 
-def opt_event(phone, flag, offset: int = 10, **extra) -> dict:
+def opt_event(phone, flag, offset: int = 10, event: str = "contact.opt_out", **extra) -> dict:
     payload = {"account_id": "a", "contact_id": "c", "from": phone, "to": "+14155550100", "opt_out": flag, "source": "INBOUND_KEYWORD", "channel": "sms", "text": "STOP", "message_id": mid()}
     payload.update(extra)
-    return envelope("contact", "contact.opt_out", payload, iso(offset))
+    return envelope("contact", event, payload, iso(offset))
 
 
 def post_all(server, documents) -> list:

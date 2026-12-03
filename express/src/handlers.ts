@@ -70,7 +70,7 @@ export function handleDelivery(db: DatabaseSync, delivery: Delivery, alerts: boo
     if (projectMessage(db, delivery) && kind) {
       alert = { kind, messageId: text(payload.message_id), text: messageText(kind, payload) };
     }
-  } else if (field === 'contact' && event === 'contact.opt_out') {
+  } else if (field === 'contact' && (event === 'contact.opt_out' || event === 'contact.opt_in')) {
     if (storeOptOut(db, delivery)) {
       alert = { kind: 'opt_out', messageId: null, text: optOutText(payload) };
     }
